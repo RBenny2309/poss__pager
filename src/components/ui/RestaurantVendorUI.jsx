@@ -138,11 +138,12 @@ export default function RestaurantVendorUI({
           if (!grouped[cat]) grouped[cat] = [];
           cats.add(cat);
           grouped[cat].push({
-            id: Number(p.id),
-            name: p.name,
-            price: p.price !== null ? Number(p.price) : 0, // ✅ Ensure Number
-            stock: p.stock !== null ? Number(p.stock) : 0, // ✅ Ensure Number
-            category: cat,
+          id: Number(p.id),
+          name: p.name,
+          price: p.price !== null ? Number(p.price) : 0,
+          stock: p.stock !== null ? Number(p.stock) : 0,
+          category: cat,
+          image_url: p.image_url || null, // ✅ add this
           });
         });
         setMenu(grouped);

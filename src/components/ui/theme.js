@@ -1,152 +1,148 @@
 /**
- * Vercel-inspired Theme Configuration
- * Monochromatic design system with Geist font family
+ * Vercel-inspired Theme Configuration -> UPDATED: "Deep Navy" (Dark) & "Modern SaaS" (Light)
+ * High-Performance POS Theme design system.
  */
 
 export const FONTS = {
-  sans: '-apple-system, "Segoe UI", "Geist Sans", sans-serif',
-  mono: '"Geist Mono", "SF Mono", Monaco, "Cascadia Code", "Roboto Mono", Consolas, "Courier New", monospace'
+  sans: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+  mono: '"Geist Mono", "SF Mono", Monaco, Consolas, monospace'
 };
 
 export const getTheme = (isDarkMode) => ({
-  // Background colors
+  // Background colors - Based on Tonal Architecture (Level 0 to Level 3)
   bg: {
-    main: isDarkMode ? 'bg-black' : 'bg-white',
-    card: isDarkMode ? 'bg-black' : 'bg-white',
-    hover: isDarkMode ? 'hover:bg-neutral-900' : 'hover:bg-neutral-50',
-    active: isDarkMode ? 'bg-neutral-900' : 'bg-neutral-100',
-    overlay: 'bg-black/60 backdrop-blur-sm',
-    input: isDarkMode ? 'bg-black' : 'bg-white',
-    subtle: isDarkMode ? 'bg-neutral-900' : 'bg-neutral-50',
+    main: isDarkMode ? 'bg-[#0A0F1C]' : 'bg-[#f6f8fb]',
+    card: isDarkMode ? 'bg-[#0F172A]' : 'bg-white',
+    hover: isDarkMode ? 'hover:bg-[#162033]' : 'hover:bg-[#eef2f7]',
+    active: isDarkMode ? 'bg-[#1b2a3d]' : 'bg-[#e2e8f0]',
+    overlay: isDarkMode ? 'bg-[#0A0F1C]/90' : 'bg-[#0f172a]/60', // No blur for performance
+    input: isDarkMode ? 'bg-[#0F172A]' : 'bg-white',
+    subtle: isDarkMode ? 'bg-[#101826]' : 'bg-[#f1f5f9]',
+    danger: isDarkMode ? 'bg-[#FF4D4F]/5' : 'bg-red-50',
   },
 
-  // Border colors
+  // Border colors - Replaced with tonal shifts, minimized per "No-Line" Rule
   border: {
-    default: isDarkMode ? 'border-neutral-800' : 'border-neutral-200',
-    hover: isDarkMode ? 'hover:border-neutral-700' : 'hover:border-neutral-300',
-    focus: 'focus:border-neutral-400',
-    light: isDarkMode ? 'border-neutral-900' : 'border-neutral-100',
+    default: isDarkMode ? 'border-[#1E293B]' : 'border-[#e2e8f0]',
+    hover: isDarkMode ? 'hover:border-[#002366]/30' : 'hover:border-[#cbd5e1]',
+    focus: isDarkMode ? 'focus:border-[#002366]' : 'focus:border-[#002366]',
+    light: isDarkMode ? 'border-[#1E293B]/50' : 'border-[#edf2f7]',
   },
 
-  // Text colors
+  // Text colors - High precision legibility
   text: {
-    main: isDarkMode ? 'text-white' : 'text-black',
-    secondary: isDarkMode ? 'text-neutral-400' : 'text-neutral-600',
-    tertiary: isDarkMode ? 'text-neutral-500' : 'text-neutral-500',
-    muted: isDarkMode ? 'text-neutral-600' : 'text-neutral-400',
-    placeholder: isDarkMode ? 'placeholder:text-neutral-600' : 'placeholder:text-neutral-400',
-  },
+  main: isDarkMode ? 'text-[#F8FAFC]' : 'text-[#0f172a]',
+  secondary: isDarkMode ? 'text-[#94A3B8]' : 'text-[#475569]',
+  muted: isDarkMode ? 'text-[#64748B]' : 'text-[#64748B]',
+  error: isDarkMode ? 'text-[#FF4D4F]' : 'text-red-600',
+  warning: isDarkMode ? 'text-[#FF3B3B]' : 'text-orange-600',
 
-  // Button variants
+  // ✅ FIXED
+  primary: 'text-white',
+
+  inverse: isDarkMode ? 'text-[#0A0F1C]' : 'text-white',
+},
+  // Button styles - Tonal Architecture implementation
   button: {
     primary: isDarkMode 
-      ? 'bg-white text-black hover:bg-neutral-200' 
-      : 'bg-black text-white hover:bg-neutral-800',
+      ? 'bg-[#002366] text-[#F8FAFC] rounded hover:bg-[#001a4d]' 
+      : 'bg-[#002366] text-white rounded hover:bg-[#001a4d]',
     secondary: isDarkMode 
-      ? 'bg-neutral-900 text-white hover:bg-neutral-800' 
-      : 'bg-neutral-100 text-black hover:bg-neutral-200',
-    ghost: isDarkMode
-      ? 'text-neutral-400 hover:bg-neutral-900 hover:text-white'
-      : 'text-neutral-600 hover:bg-neutral-50 hover:text-black',
+      ? 'bg-[#0F172A] text-[#F8FAFC] rounded hover:bg-[#162033]' 
+      : 'bg-white border border-[#e2e8f0] text-[#0f172a] rounded hover:bg-[#f1f5f9]',
+    ghost: isDarkMode 
+      ? 'bg-transparent text-[#94A3B8] rounded hover:bg-[#162033] hover:text-[#F8FAFC]' 
+      : 'bg-transparent text-[#475569] rounded hover:bg-[#f1f5f9] hover:text-[#0f172a]',
+    danger: isDarkMode 
+      ? 'bg-transparent text-[#FF4D4F] rounded hover:bg-[#FF4D4F]/10' 
+      : 'bg-red-50 text-red-600 rounded hover:bg-red-100',
   },
-
-  // Ring colors for focus states
-  ring: 'focus:ring-1 focus:ring-neutral-400',
 });
 
-// Common CSS classes
 export const COMMON_STYLES = {
-  // Input fields
-  input: (isDarkMode) => `
-    border px-3 py-2 rounded-md text-sm outline-none
-    focus:border-neutral-400 transition-colors
-    ${isDarkMode 
-      ? 'bg-black border-neutral-800 text-white placeholder:text-neutral-600' 
-      : 'bg-white border-neutral-200 text-black placeholder:text-neutral-400'
-    }
+  // Main container style
+  container: (isDarkMode) => `
+    min-h-screen flex flex-col
+    ${isDarkMode ? 'bg-[#0A0F1C] text-[#F8FAFC]' : 'bg-[#f6f8fb] text-[#0f172a]'}
   `,
 
-  // Select dropdowns
-  select: (isDarkMode) => `
-    border px-3 py-2 rounded-md text-sm outline-none
-    appearance-none focus:border-neutral-400 cursor-pointer transition-colors
-    ${isDarkMode 
-      ? 'bg-black border-neutral-800 text-white' 
-      : 'bg-white border-neutral-200 text-black'
-    }
-  `,
-
-  // Card containers
+  // Card style - Using luminance stacking instead of borders/shadows
   card: (isDarkMode) => `
-    rounded-lg border
+    rounded transition-none
     ${isDarkMode 
-      ? 'bg-black border-neutral-800' 
-      : 'bg-white border-neutral-200'
+      ? 'bg-[#0F172A] border border-[#1E293B] shadow-none' 
+      : 'bg-white border border-[#e2e8f0] shadow-sm'
     }
   `,
 
-  // Modal/Overlay containers
+  // Input style - Ghost border fallback & Primary focus
+  input: (isDarkMode) => `
+    w-full px-3 py-2 rounded text-sm transition-none outline-none border
+    ${isDarkMode 
+      ? 'bg-[#0F172A] border-[#1E293B] text-[#F8FAFC] placeholder-[#64748B] focus:border-[#002366]' 
+      : 'bg-white border-[#e2e8f0] text-[#0f172a] placeholder-[#94a3b8] focus:border-[#002366]'
+    }
+  `,
+
+  // Select dropdown style - Added to fix the Uncaught TypeError
+  select: (isDarkMode) => `
+    w-full px-3 py-2 rounded text-sm transition-none outline-none border appearance-none cursor-pointer
+    ${isDarkMode 
+      ? 'bg-[#0F172A] border-[#1E293B] text-[#F8FAFC] focus:border-[#002366]' 
+      : 'bg-white border-[#e2e8f0] text-[#0f172a] focus:border-[#002366]'
+    }
+  `,
+
+  // Modal style - Minimal elevation via subtle outline
   modal: (isDarkMode) => `
-    rounded-2xl border shadow-2xl
+    w-full max-w-lg rounded shadow-none overflow-hidden
+    ${isDarkMode ? 'bg-[#0F172A] border border-[#1E293B]' : 'bg-white border border-[#e2e8f0] shadow-lg'}
+  `,
+
+  // Scrollbar style
+  scrollbar: (isDarkMode) => `
+    scrollbar-thin 
     ${isDarkMode 
-      ? 'bg-black border-neutral-800' 
-      : 'bg-white border-neutral-200'
+      ? 'scrollbar-thumb-[#162033] scrollbar-track-transparent' 
+      : 'scrollbar-thumb-[#cbd5e1] scrollbar-track-transparent'
     }
   `,
 
-  // Table rows
+  // Table rows - Tonal shift for hover, no 1px lines
   tableRow: (isDarkMode) => `
-    border-b text-sm transition-colors
+    text-sm transition-none
     ${isDarkMode 
-      ? 'border-neutral-800 hover:bg-neutral-900' 
-      : 'border-neutral-100 hover:bg-neutral-50'
+      ? 'bg-transparent border-b border-[#1E293B] hover:bg-[#162033]' 
+      : 'border-b border-[#edf2f7] hover:bg-[#eef2f7]'
     }
   `,
 
   // Table headers
   tableHeader: (isDarkMode) => `
-    border-b text-sm
+    text-sm font-bold uppercase tracking-[0.05em]
     ${isDarkMode 
-      ? 'border-neutral-800 text-neutral-400' 
-      : 'border-neutral-200 text-neutral-600'
+      ? 'text-[#94A3B8] bg-[#101826] border-b border-[#1E293B]' 
+      : 'bg-[#f1f5f9] border-b border-[#e2e8f0] text-[#475569]'
     }
   `,
 
-  // Badge/Tag
+  // Badge/Tag - Transaction chips
   badge: (isDarkMode) => `
-    px-2 py-1 rounded text-xs font-medium
+    px-2 py-1 rounded-sm text-[10px] font-bold uppercase tracking-[0.05em]
     ${isDarkMode 
-      ? 'bg-neutral-900 text-neutral-400 border border-neutral-800' 
-      : 'bg-neutral-100 text-neutral-600'
+      ? 'bg-[#101826] text-[#94A3B8] border border-[#1E293B]' 
+      : 'bg-[#f1f5f9] text-[#475569] border border-[#e2e8f0]'
     }
   `,
 
   // Icon colors
-  icon: (isDarkMode) => isDarkMode ? 'text-neutral-600' : 'text-neutral-400',
+  icon: (isDarkMode) => isDarkMode ? 'text-[#64748B]' : 'text-[#64748b]',
 };
 
-// Animation classes
+// Animation classes - Disabled for high-performance low-resource environments
 export const ANIMATIONS = {
-  fadeIn: 'animate-in fade-in duration-200',
-  slideInFromLeft: 'animate-in slide-in-from-left duration-300',
-  slideInFromRight: 'animate-in slide-in-from-right duration-300',
-  slideInFromTop: 'animate-in slide-in-from-top-2 duration-300',
-  zoomIn: 'animate-in zoom-in-95 duration-200',
-  scaleDown: 'active:scale-[0.98]',
-};
-
-// Transition classes
-export const TRANSITIONS = {
-  colors: 'transition-colors',
-  all: 'transition-all',
-  transform: 'transition-transform',
-};
-
-// Shadow styles (minimal, Vercel-style)
-export const SHADOWS = {
-  sm: 'shadow-sm',
-  md: 'shadow-md',
-  lg: 'shadow-lg',
-  xl: 'shadow-xl',
-  '2xl': 'shadow-2xl',
+  fadeIn: 'transition-none',
+  slideInFromLeft: 'transition-none',
+  slideInFromRight: 'transition-none',
+  slideInFromBottom: 'transition-none',
 };

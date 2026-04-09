@@ -1,0 +1,1696 @@
+
+================================================================================
+FILE: main.py
+================================================================================
+
+import uvicorn
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from app.routers import auth, products, orders, settings_router
+from app.core.config import settings
+from app.routers import staff
+from app.routers import ingredients
+from app.routers import recipes
+from app.routers import dashboard
+from app.db.base import Base
+from app.db.session import engine
+app = FastAPI(title="POS Backend - FastAPI")
+origins = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "https://*.vercel.app"
+]
+# Same CORS policy as Express app.use(cors())
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "https://posspager.vercel.app"
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Register Routers
+app.include_router(auth.router, prefix="/auth")
+app.include_router(products.router, prefix="/products")
+app.include_router(orders.router, prefix="/orders")
+app.include_router(settings_router.router, prefix="/settings")
+app.include_router(staff.router)
+app.include_router(ingredients.router)
+app.include_router(recipes.router)
+app.include_router(dashboard.router)
+@app.on_event("startup")
+async def create_tables():
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+@app.get("/")
+async def root():
+    return {"message": "POS Backend Online"}
+@app.get("/")
+async def root():
+    # Preserving exact health check response
+    return {"message": "POS Backend Online"}
+
+if __name__ == "__main__":
+    uvicorn.run("app.main:app", host="0.0.0.0", port=settings.PORT, reload=True)
+
+================================================================================
+FILE: core\config.py
+================================================================================
+
+from pydantic_settings import BaseSettings
+from typing import Optional
+
+class Settings(BaseSettings):
+    # Database Config
+    DB_HOST: str
+    DB_PORT: int = 3306
+    DB_USER: str
+    DB_PASSWORD: str
+    DB_NAME: str
+
+    # Security
+    JWT_SECRET: str
+    ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440  # 24 hours to match standard Node JWTs
+
+    # Server Config
+    PORT: int = 3000
+    
+    # Hardware Config
+    PREFERRED_PORT: str = "COM3"
+    BAUD_RATE: int = 115200
+
+    class Config:
+        env_file = ".env"
+        env_file_encoding = 'utf-8'
+        case_sensitive = False
+        extra = "ignore"
+
+settings = Settings()
+
+================================================================================
+FILE: core\dependencies.py
+================================================================================
+
+from fastapi import Depends, HTTPException, status
+from fastapi.security import OAuth2PasswordBearer
+from jose import jwt, JWTError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+from app.core.config import settings
+from app.db.session import get_db
+from app.models.pos_models import User
+
+# OAuth2 scheme looking for token in 'Authorization: Bearer <token>'
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/login")
+
+async def get_current_user(
+    db: AsyncSession = Depends(get_db), 
+    token: str = Depends(oauth2_scheme)
+):
+    credentials_exception = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    try:
+        payload = jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.ALGORITHM])
+        user_email: str = payload.get("sub")
+        if user_email is None:
+            raise credentials_exception
+    except JWTError:
+        raise credentials_exception
+        
+    result = await db.execute(select(User).where(User.email == user_email))
+    user = result.scalars().first()
+    
+    if user is None:
+        raise credentials_exception
+    return user
+
+================================================================================
+FILE: core\security.py
+================================================================================
+
+import bcrypt
+from datetime import datetime, timedelta
+from typing import Any, Union
+from jose import jwt
+from app.core.config import settings
+
+# --- MODERN BCRYPT HANDLING ---
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    # Convert strings to bytes
+    password_bytes = plain_password.encode('utf-8')
+    hashed_bytes = hashed_password.encode('utf-8')
+    return bcrypt.checkpw(password_bytes, hashed_bytes)
+
+def get_password_hash(password: str) -> str:
+    # Generate salt and hash
+    pwd_bytes = password.encode('utf-8')
+    salt = bcrypt.gensalt()
+    hashed_password = bcrypt.hashpw(pwd_bytes, salt)
+    return hashed_password.decode('utf-8')
+
+# --- JWT HANDLING ---
+def create_access_token(subject: Union[str, Any], expires_delta: timedelta = None) -> str:
+    if expires_delta:
+        expire = datetime.utcnow() + expires_delta
+    else:
+        expire = datetime.utcnow() + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    
+    to_encode = {"exp": expire, "sub": str(subject)}
+    encoded_jwt = jwt.encode(to_encode, settings.JWT_SECRET, algorithm=settings.ALGORITHM)
+    return encoded_jwt
+
+================================================================================
+FILE: db\base.py
+================================================================================
+
+from sqlalchemy.orm import declarative_base
+
+Base = declarative_base()
+
+# Import models so SQLAlchemy registers them
+from app.models.pos_models import *
+
+================================================================================
+FILE: db\session.py
+================================================================================
+
+from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
+from sqlalchemy.orm import sessionmaker
+from app.core.config import settings
+
+DATABASE_URL = f"mysql+aiomysql://{settings.DB_USER}:{settings.DB_PASSWORD}@{settings.DB_HOST}:{settings.DB_PORT}/{settings.DB_NAME}"
+
+engine = create_async_engine(
+    DATABASE_URL,
+    pool_pre_ping=True
+)
+
+async_session = sessionmaker(
+    engine,
+    class_=AsyncSession,
+    expire_on_commit=False
+)
+
+async def get_db():
+    async with async_session() as session:
+        try:
+            yield session
+            # await session.commit()
+        except:
+            await session.rollback()
+            raise
+        finally:
+            await session.close()
+
+================================================================================
+FILE: models\pos_models.py
+================================================================================
+
+from sqlalchemy import Column, Integer, String, Numeric, Enum, ForeignKey, TIMESTAMP, func, Text,Float,CheckConstraint
+from sqlalchemy.orm import relationship
+from app.db.base import Base
+
+class Restaurant(Base):
+    __tablename__ = "restaurants"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), nullable=False)
+    email = Column(String(150), nullable=False, unique=True)
+    created_at = Column(TIMESTAMP, server_default=func.now())
+
+class User(Base):
+    __tablename__ = "users"
+    id = Column(Integer, primary_key=True, index=True)
+    username = Column(String(100), nullable=False)
+    email = Column(String(150), unique=True, nullable=False)
+    password = Column(String(255), nullable=False)
+    role = Column(Enum('admin', 'manager', 'cashier'), default='cashier')
+    created_at = Column(TIMESTAMP, server_default=func.now())
+    # Fixed: restaurant_id is necessary for Multi-tenancy logic
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id"), nullable=True)
+
+class Product(Base):
+    __tablename__ = "products"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), nullable=False)
+    price = Column(Numeric(10, 2), nullable=False)
+    stock = Column(Integer, nullable=False)
+    category = Column(String(50), nullable=False)
+    # ✅ FIX: Added restaurant_id so routers/products.py can filter by restaurant
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id"), nullable=True)
+    # ✅ Add constraints for price and stock
+    __table_args__ = (
+        CheckConstraint('price >= 0', name='check_price_not_negative'),
+        CheckConstraint('stock >= 0', name='check_stock_not_negative'),
+    )
+
+class Order(Base):
+    __tablename__ = "orders"
+    id = Column(Integer, primary_key=True, index=True)
+    total_amount = Column(Numeric(10, 2), nullable=False)
+    payment_method = Column(Enum('upi', 'cash', 'card'), nullable=False)
+    payment_status = Column(Enum('pending', 'paid'), default='pending')
+    status = Column(Enum('created', 'active', 'ready', 'completed'), default='created')
+    created_at = Column(TIMESTAMP, server_default=func.now())
+    token = Column(String(255)) 
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id"), nullable=False)
+    items = relationship("OrderItem", back_populates="order")
+
+class OrderItem(Base):
+    __tablename__ = "order_items"
+    id = Column(Integer, primary_key=True, index=True)
+    order_id = Column(Integer, ForeignKey("orders.id"))
+    product_id = Column(Integer, ForeignKey("products.id"))
+    quantity = Column(Integer, nullable=False)
+    subtotal = Column(Numeric(10, 2), nullable=False)
+    order = relationship("Order", back_populates="items")
+
+class StoreSetting(Base):
+    __tablename__ = "store_settings"
+    id = Column(Integer, primary_key=True, index=True)
+    # ✅ FIX: Changed column names to match your actual SQL database (upi_id, payee_name)
+    # Your error 'Unknown column store_settings.key_name' happened here
+    upi_id = Column(String(100), nullable=True)
+    payee_name = Column(String(100), nullable=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id"), nullable=True)
+
+class Ingredient(Base):
+    __tablename__ = "ingredients"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    name = Column(String(255), nullable=False)
+
+    unit = Column(String(50), nullable=False)
+
+    current_stock = Column(Integer, default=0)
+
+    min_stock = Column(Integer, default=0)
+
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id"), nullable=False)
+
+    created_at = Column(TIMESTAMP, server_default=func.now())
+
+class Recipe(Base):
+    __tablename__ = "recipes"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    product_id = Column(Integer, ForeignKey("products.id"), nullable=False)
+
+    ingredient_id = Column(Integer, ForeignKey("ingredients.id"), nullable=False)
+
+    quantity_required = Column(Float, nullable=False)
+    
+    __table_args__ = (
+        CheckConstraint('quantity_required > 0', name='check_quantity_positive'),
+    )
+
+================================================================================
+FILE: routers\auth.py
+================================================================================
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+from sqlalchemy import text  # Required for raw SQL restaurant insertion
+from typing import List
+
+from app.db.session import get_db
+from app.models.pos_models import User
+from app.schemas.pos_schemas import UserCreate, UserLogin, Token, UserBase
+from app.core.security import get_password_hash, verify_password, create_access_token
+from app.core.dependencies import get_current_user
+
+router = APIRouter(tags=["Authentication"])
+
+# --- 1. PUBLIC: RESTAURANT ONBOARDING ---
+@router.post("/restaurant-signup", response_model=Token)
+async def restaurant_signup(
+    user_in: UserCreate, 
+    restaurant_name: str, 
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Creates a new Restaurant and its primary Admin user in one transaction.
+    This is the entry point for a new business owner.
+    """
+    # Check if email exists
+    existing_user = await db.execute(select(User).where(User.email == user_in.email))
+    if existing_user.scalars().first():
+        raise HTTPException(status_code=400, detail="Email already registered")
+
+    try:
+        # Create Restaurant Entry
+        res_query = text("INSERT INTO restaurants (name, email) VALUES (:name, :email)")
+        await db.execute(res_query, {"name": restaurant_name, "email": user_in.email})
+        
+        # Get the new ID
+        id_query = text("SELECT LAST_INSERT_ID()")
+        res_id_result = await db.execute(id_query)
+        new_restaurant_id = res_id_result.scalar()
+
+        # Create Admin User
+        hashed_pw = get_password_hash(user_in.password)
+        new_admin = User(
+            username=user_in.username,
+            email=user_in.email,
+            password=hashed_pw,
+            role="admin",  # Force first user as admin
+            restaurant_id=new_restaurant_id
+        )
+        
+        db.add(new_admin)
+        await db.commit()
+        await db.refresh(new_admin)
+
+        # Generate Access Token
+        access_token = create_access_token(subject=new_admin.email)
+        return {
+            "access_token": access_token,
+            "token_type": "bearer",
+            "user": new_admin
+        }
+
+    except Exception as e:
+        await db.rollback()
+        raise HTTPException(status_code=500, detail=f"Signup failed: {str(e)}")
+
+
+# --- 2. PUBLIC: LOGIN ---
+@router.post("/login", response_model=Token)
+async def login(user_in: UserLogin, db: AsyncSession = Depends(get_db)):
+    
+    print("LOGIN ATTEMPT:", user_in.email)
+    """
+    Standard login for all roles (Admin, Manager, Cashier).
+    """
+    result = await db.execute(select(User).where(User.email == user_in.email))
+    user = result.scalars().first()
+    print("DB QUERY EMAIL:", user_in.email)
+
+    if not user or not verify_password(user_in.password, user.password):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    
+    access_token = create_access_token(subject=user.email)
+    return {
+        "access_token": access_token,
+        "token_type": "bearer",
+        "user": user
+    }
+
+
+# --- 3. PROTECTED: ADMIN ONLY STAFF CREATION ---
+@router.post("/create-user", response_model=UserBase)
+async def admin_create_user(
+    user_in: UserCreate, 
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Allows an Admin to create Managers or Cashiers for their own restaurant.
+    """
+    # RBAC Security Check
+    if current_user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, 
+            detail="Forbidden: Only admins can create staff accounts"
+        )
+
+    # Check if email is taken
+    result = await db.execute(select(User).where(User.email == user_in.email))
+    if result.scalars().first():
+        raise HTTPException(status_code=400, detail="Email already registered")
+    
+    hashed_pw = get_password_hash(user_in.password)
+    
+    # Enforce multi-tenancy: New user must share the Admin's restaurant_id
+    new_user = User(
+        username=user_in.username,
+        email=user_in.email,
+        password=hashed_pw,
+        role=user_in.role,
+        restaurant_id=current_user.restaurant_id 
+    )
+    
+    db.add(new_user)
+    await db.commit()
+    await db.refresh(new_user)
+    return new_user
+
+================================================================================
+FILE: routers\dashboard.py
+================================================================================
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, func
+from datetime import date, datetime, time
+
+from app.db.session import get_db
+from app.models.pos_models import Order, OrderItem, Ingredient, Product, User
+from app.core.dependencies import get_current_user
+
+
+router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
+
+
+# -----------------------------------------------------------
+# RBAC CHECK
+# -----------------------------------------------------------
+def manager_or_admin(user: User):
+    if user.role not in ["admin", "manager"]:
+        raise HTTPException(
+            status_code=403,
+            detail="Only admin or manager can access dashboard"
+        )
+
+
+# -----------------------------------------------------------
+# DASHBOARD SUMMARY
+# -----------------------------------------------------------
+@router.get("/summary")
+async def dashboard_summary(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Returns:
+    - Today's revenue
+    - Today's order count
+    - Active orders
+    """
+
+    manager_or_admin(current_user)
+
+    today_start = datetime.combine(date.today(), time.min)
+    today_end = datetime.combine(date.today(), time.max)
+
+    # Total revenue today
+    revenue_query = await db.execute(
+        select(func.sum(Order.total_amount)).where(
+            Order.restaurant_id == current_user.restaurant_id,
+            Order.created_at >= today_start,
+            Order.created_at <= today_end
+        )
+    )
+
+    # Total orders today
+    orders_query = await db.execute(
+        select(func.count(Order.id)).where(
+            Order.restaurant_id == current_user.restaurant_id,
+            Order.created_at >= today_start,
+            Order.created_at <= today_end
+        )
+    )
+
+    # Active orders
+    active_query = await db.execute(
+        select(func.count(Order.id)).where(
+            Order.restaurant_id == current_user.restaurant_id,
+            Order.status == "active" 
+        )
+    )
+
+    revenue = revenue_query.scalar() or 0
+    orders = orders_query.scalar() or 0
+    active_orders = active_query.scalar() or 0
+
+    return {
+        "today_revenue": revenue,
+        "today_orders": orders,
+        "active_orders": active_orders
+    }
+
+
+# -----------------------------------------------------------
+# LOW STOCK INGREDIENTS
+# -----------------------------------------------------------
+@router.get("/low-stock")
+async def low_stock_ingredients(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Returns ingredients where stock <= min_stock
+    """
+
+    manager_or_admin(current_user)
+
+    result = await db.execute(
+        select(Ingredient).where(
+            Ingredient.restaurant_id == current_user.restaurant_id,
+            Ingredient.current_stock <= Ingredient.min_stock
+        )
+    )
+
+    ingredients = result.scalars().all()
+
+    return ingredients
+
+
+# -----------------------------------------------------------
+# TOP SELLING PRODUCTS
+# -----------------------------------------------------------
+@router.get("/top-products")
+async def top_products(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Returns top 5 selling products
+    """
+
+    manager_or_admin(current_user)
+
+    result = await db.execute(
+        select(
+            Product.id,
+            Product.name,
+            func.sum(OrderItem.quantity).label("total_sold")
+        )
+        .join(OrderItem, Product.id == OrderItem.product_id)
+        .join(Order, Order.id == OrderItem.order_id)
+        .where(
+            Order.restaurant_id == current_user.restaurant_id
+        )
+        .group_by(Product.id, Product.name)
+        .order_by(func.sum(OrderItem.quantity).desc())
+        .limit(5)
+    )
+
+    rows = result.all()
+
+    return [
+        {
+            "product_id": r.id,
+            "name": r.name,
+            "total_sold": int(r.total_sold)
+        }
+        for r in rows
+    ]
+
+
+# -----------------------------------------------------------
+# ACTIVE ORDERS LIST (FOR MANAGER VIEW)
+# -----------------------------------------------------------
+@router.get("/active-orders")
+async def active_orders(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Returns currently active orders
+    """
+
+    manager_or_admin(current_user)
+
+    result = await db.execute(
+        select(Order).where(
+            Order.restaurant_id == current_user.restaurant_id,
+            Order.status != "completed"
+        )
+        .order_by(Order.created_at.desc())
+    )
+
+    orders = result.scalars().all()
+
+    return orders
+
+================================================================================
+FILE: routers\ingredients.py
+================================================================================
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+from typing import List
+
+from app.db.session import get_db
+from app.models.pos_models import Ingredient, User
+from app.schemas.pos_schemas import IngredientCreate, IngredientResponse
+from app.core.dependencies import get_current_user
+
+router = APIRouter(prefix="/ingredients", tags=["Ingredients"])
+
+
+# -------------------------------------------------------
+# CREATE INGREDIENT
+# -------------------------------------------------------
+@router.post("/", response_model=IngredientResponse)
+async def create_ingredient(
+    ingredient: IngredientCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    if current_user.role not in ["admin", "manager"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only admin or manager can manage inventory"
+        )
+
+    # Prevent duplicate ingredient names within same restaurant
+    existing = await db.execute(
+        select(Ingredient).where(
+            Ingredient.name == ingredient.name,
+            Ingredient.restaurant_id == current_user.restaurant_id
+        )
+    )
+    if existing.scalars().first():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ingredient already exists"
+        )
+    
+    new_ingredient = Ingredient(
+        name=ingredient.name,
+        unit=ingredient.unit,
+        current_stock=ingredient.current_stock or 0,
+        min_stock=ingredient.min_stock or 0,
+        restaurant_id=current_user.restaurant_id
+    )
+
+    db.add(new_ingredient)
+    await db.commit()
+    await db.refresh(new_ingredient)
+
+    return new_ingredient
+
+
+# -------------------------------------------------------
+# GET ALL INGREDIENTS
+# -------------------------------------------------------
+@router.get("/", response_model=List[IngredientResponse])
+async def get_ingredients(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    result = await db.execute(
+        select(Ingredient).where(
+            Ingredient.restaurant_id == current_user.restaurant_id
+        )
+    )
+    return result.scalars().all()
+
+
+# -------------------------------------------------------
+# UPDATE INGREDIENT
+# -------------------------------------------------------
+@router.put("/{ingredient_id}", response_model=IngredientResponse)
+async def update_ingredient(
+    ingredient_id: int,
+    ingredient_data: IngredientCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    if current_user.role not in ["admin", "manager"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+
+    result = await db.execute(
+        select(Ingredient).where(
+            Ingredient.id == ingredient_id,
+            Ingredient.restaurant_id == current_user.restaurant_id
+        )
+    )
+    ingredient = result.scalars().first()
+
+    if not ingredient:
+        raise HTTPException(status_code=404, detail="Ingredient not found")
+
+    ingredient.name = ingredient_data.name
+    ingredient.unit = ingredient_data.unit
+    ingredient.min_stock = ingredient_data.min_stock
+
+    await db.commit()
+    await db.refresh(ingredient)
+
+    return ingredient
+
+
+# -------------------------------------------------------
+# RESTOCK INGREDIENT
+# -------------------------------------------------------
+@router.post("/{ingredient_id}/restock", response_model=IngredientResponse)
+async def restock_ingredient(
+    ingredient_id: int,
+    amount: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    if current_user.role not in ["admin", "manager"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+
+    if amount <= 0:
+        raise HTTPException(status_code=400, detail="Restock amount must be positive")
+
+    result = await db.execute(
+        select(Ingredient).where(
+            Ingredient.id == ingredient_id,
+            Ingredient.restaurant_id == current_user.restaurant_id
+        )
+    )
+    ingredient = result.scalars().first()
+
+    if not ingredient:
+        raise HTTPException(status_code=404, detail="Ingredient not found")
+
+    ingredient.current_stock += amount
+
+    await db.commit()
+    await db.refresh(ingredient)
+
+    return ingredient
+
+================================================================================
+FILE: routers\orders.py
+================================================================================
+
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+from sqlalchemy import select as sa_select
+from typing import List
+from datetime import datetime, time, date
+from sqlalchemy import func
+from app.db.session import get_db
+from app.models.pos_models import (
+    Order,
+    OrderItem,
+    Product,
+    Ingredient,
+    Recipe,
+    User
+)
+
+from app.schemas.pos_schemas import OrderCreate, OrderResponse
+from app.core.dependencies import get_current_user
+from app.services.serial_service import serial_bus
+
+router = APIRouter(tags=["Orders"])
+
+
+# ---------------------------------------------------------
+# GET ORDERS
+# ---------------------------------------------------------
+@router.get("/", response_model=List[OrderResponse])
+async def get_orders(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+
+    result = await db.execute(
+        select(Order)
+        .where(Order.restaurant_id == current_user.restaurant_id)
+        .order_by(Order.created_at.desc())
+    )
+
+    return result.scalars().all()
+
+
+# ---------------------------------------------------------
+# CREATE ORDER (PRODUCTION SAFE)
+# ---------------------------------------------------------
+
+
+@router.post("/", response_model=OrderResponse)
+async def create_order(
+    order_in: OrderCreate,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+
+    try:
+        # -------------------------------------------------
+        # VALIDATE PRODUCTS IN BULK (avoid N+1)
+        # -------------------------------------------------
+        product_ids = [item.product_id for item in order_in.items]
+
+        product_result = await db.execute(
+            select(Product).where(
+                Product.id.in_(product_ids),
+                Product.restaurant_id == current_user.restaurant_id
+            )
+        )
+
+        products = {p.id: p for p in product_result.scalars().all()}
+
+        if len(products) != len(product_ids):
+            raise HTTPException(
+                status_code=404,
+                detail="One or more products not found"
+            )
+
+        # -------------------------------------------------
+        # CREATE ORDER
+        # -------------------------------------------------
+        new_order = Order(
+            total_amount=order_in.total_amount,
+            payment_method=order_in.payment_method,
+            token=str(order_in.token),
+            status="active",
+            restaurant_id=current_user.restaurant_id
+        )
+
+        db.add(new_order)
+        await db.flush()  # get order.id
+
+
+        # -------------------------------------------------
+        # PROCESS EACH ORDER ITEM
+        # -------------------------------------------------
+        for item in order_in.items:
+
+            product = products[item.product_id]
+
+            # -------------------------------
+            # VALIDATE PRODUCT STOCK
+            # -------------------------------
+            if product.stock < item.quantity:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Not enough stock for {product.name}"
+                )
+
+            product.stock -= item.quantity
+
+            # -------------------------------
+            # CREATE ORDER ITEM
+            # -------------------------------
+            order_item = OrderItem(
+                order_id=new_order.id,
+                product_id=item.product_id,
+                quantity=item.quantity,
+                subtotal=item.subtotal
+            )
+            db.add(order_item)
+
+            # -------------------------------
+            # FETCH RECIPE
+            # -------------------------------
+            recipe_result = await db.execute(
+                select(Recipe).where(
+                    Recipe.product_id == item.product_id
+                )
+            )
+
+            recipes = recipe_result.scalars().all()
+
+            if not recipes:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"No recipe defined for {product.name}"
+                )
+
+            # -------------------------------
+            # BULK FETCH INGREDIENTS
+            # -------------------------------
+            ingredient_ids = [r.ingredient_id for r in recipes]
+
+            ingredient_result = await db.execute(
+                select(Ingredient).where(
+                    Ingredient.id.in_(ingredient_ids),
+                    Ingredient.restaurant_id == current_user.restaurant_id
+                )
+            )
+
+            ingredients = {
+                ing.id: ing for ing in ingredient_result.scalars().all()
+            }
+
+            # -------------------------------
+            # DEDUCT INGREDIENT STOCK
+            # -------------------------------
+            for recipe in recipes:
+
+                ingredient = ingredients.get(recipe.ingredient_id)
+
+                if not ingredient:
+                    raise HTTPException(
+                        status_code=404,
+                        detail=f"Ingredient {recipe.ingredient_id} not found"
+                    )
+
+                required_qty = recipe.quantity_required * item.quantity
+
+                if ingredient.current_stock < required_qty:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Not enough {ingredient.name} in stock"
+                    )
+
+                ingredient.current_stock -= required_qty
+
+
+        # -------------------------------------------------
+        # COMMIT EVERYTHING AT ONCE
+        # -------------------------------------------------
+        await db.commit()
+        await db.refresh(new_order)
+
+
+        # -------------------------------------------------
+        # TRIGGER HARDWARE (non-blocking)
+        # -------------------------------------------------
+        background_tasks.add_task(
+            serial_bus.send_token,
+            str(order_in.token)
+        )
+
+        return new_order
+
+
+    except Exception as e:
+
+        await db.rollback()
+
+        if isinstance(e, HTTPException):
+            raise e
+
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e)
+        )
+@router.put("/{order_id}/complete")
+async def complete_order(
+    order_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+
+    result = await db.execute(
+        select(Order).where(
+            Order.id == order_id,
+            Order.restaurant_id == current_user.restaurant_id
+        )
+    )
+
+    order = result.scalars().first()
+
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    order.status = "completed"
+
+    await db.commit()
+
+    return {"message": "Order marked as completed"}
+@router.get("/history")
+async def get_order_history(
+    date: str, 
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    try:
+        # ✅ Ensure we parse the date string correctly
+        query_date = datetime.strptime(date, "%Y-%m-%d").date()
+        
+        # ✅ Create a 24-hour window
+        start_dt = datetime.combine(query_date, time.min)
+        end_dt = datetime.combine(query_date, time.max)
+
+        result = await db.execute(
+            select(Order).where(
+                Order.restaurant_id == current_user.restaurant_id,
+                Order.created_at.between(start_dt, end_dt) # ✅ Use between
+            ).order_by(Order.created_at.asc())
+        )
+        
+        orders = result.scalars().all()
+        return {"orders": orders}
+    except Exception as e:
+        print(f"Error fetching history: {e}")
+        return {"orders": []}
+
+================================================================================
+FILE: routers\products.py
+================================================================================
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+from typing import List
+from app.db.session import get_db
+from app.models.pos_models import Product, User
+from app.schemas.pos_schemas import ProductCreate, ProductResponse
+from app.core.dependencies import get_current_user
+
+router = APIRouter(tags=["Products"])
+
+@router.get("/", response_model=List[ProductResponse])
+async def get_products(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    if not current_user:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    # Everyone can view their own restaurant's products
+    result = await db.execute(select(Product).where(Product.restaurant_id == current_user.restaurant_id))
+    return result.scalars().all()
+
+@router.post("/", response_model=ProductResponse)
+async def create_product(
+    product_in: ProductCreate, 
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    # RBAC: Only admin and manager creates products
+    if current_user.role not in ["admin", "manager"]:
+        raise HTTPException(status_code=403, detail="Only admin or manager can add products")
+    new_product = Product(
+        **product_in.dict(), 
+        restaurant_id=current_user.restaurant_id # Force current restaurant
+    )
+    db.add(new_product)
+    await db.commit()
+    await db.refresh(new_product)
+    return new_product
+
+@router.put("/{product_id}", response_model=ProductResponse)
+async def update_product(
+    product_id: int, 
+    product_in: ProductCreate, 
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    # RBAC: Only admin and manager updates
+    if current_user.role not in ["admin", "manager"]:
+        raise HTTPException(status_code=403, detail="Only admin or manager can add products")
+    # Ensure product belongs to this restaurant
+    result = await db.execute(select(Product).where(
+        Product.id == product_id, 
+        Product.restaurant_id == current_user.restaurant_id
+    ))
+    product = result.scalars().first()
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+    
+    for var, value in product_in.dict().items():
+        setattr(product, var, value)
+    
+    await db.commit()
+    await db.refresh(product)
+    return product
+
+@router.delete("/{product_id}")
+async def delete_product(
+    product_id: int, 
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    # RBAC: Only admin deletes
+    if current_user.role not in ["admin","manager"]:
+        raise HTTPException(status_code=403, detail="Only admins can delete products")
+
+    result = await db.execute(select(Product).where(
+        Product.id == product_id, 
+        Product.restaurant_id == current_user.restaurant_id
+    ))
+    product = result.scalars().first()
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+    
+    await db.delete(product)
+    await db.commit()
+    return {"message": "Product deleted successfully"}
+
+================================================================================
+FILE: routers\recipes.py
+================================================================================
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+from typing import List
+
+from app.db.session import get_db
+from app.models.pos_models import Recipe, Product, Ingredient, User
+from app.schemas.pos_schemas import RecipeCreate, RecipeResponse
+from app.core.dependencies import get_current_user
+
+router = APIRouter(prefix="/recipes", tags=["Recipes"])
+
+
+# -------------------------------------------------------
+# CREATE RECIPE ENTRY
+# -------------------------------------------------------
+@router.post("/", response_model=RecipeResponse)
+async def create_recipe(
+    recipe: RecipeCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    if current_user.role not in ["admin", "manager"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only admin or manager can manage recipes"
+        )
+
+    # Validate product ownership
+    product_result = await db.execute(
+        select(Product).where(
+            Product.id == recipe.product_id,
+            Product.restaurant_id == current_user.restaurant_id
+        )
+    )
+    product = product_result.scalars().first()
+
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+
+    # Validate ingredient ownership
+    ingredient_result = await db.execute(
+        select(Ingredient).where(
+            Ingredient.id == recipe.ingredient_id,
+            Ingredient.restaurant_id == current_user.restaurant_id
+        )
+    )
+    ingredient = ingredient_result.scalars().first()
+
+    if not ingredient:
+        raise HTTPException(status_code=404, detail="Ingredient not found")
+
+    # Prevent duplicate recipe entries
+    existing = await db.execute(
+        select(Recipe).where(
+            Recipe.product_id == recipe.product_id,
+            Recipe.ingredient_id == recipe.ingredient_id
+        )
+    )
+
+    if existing.scalars().first():
+        raise HTTPException(
+            status_code=400,
+            detail="Ingredient already added to this product recipe"
+        )
+
+    new_recipe = Recipe(
+        product_id=recipe.product_id,
+        ingredient_id=recipe.ingredient_id,
+        quantity_required=recipe.quantity_required
+    )
+
+    db.add(new_recipe)
+    await db.commit()
+    await db.refresh(new_recipe)
+
+    return new_recipe
+
+
+# -------------------------------------------------------
+# GET RECIPE FOR PRODUCT
+# -------------------------------------------------------
+@router.get("/product/{product_id}", response_model=List[RecipeResponse])
+async def get_product_recipe(
+    product_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    # Validate product ownership
+    product_result = await db.execute(
+        select(Product).where(
+            Product.id == product_id,
+            Product.restaurant_id == current_user.restaurant_id
+        )
+    )
+    product = product_result.scalars().first()
+
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+
+    result = await db.execute(
+        select(Recipe).where(Recipe.product_id == product_id)
+    )
+
+    return result.scalars().all()
+
+
+# -------------------------------------------------------
+# DELETE RECIPE ENTRY
+# -------------------------------------------------------
+@router.delete("/{recipe_id}")
+async def delete_recipe(
+    recipe_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    if current_user.role not in ["admin", "manager"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+
+    result = await db.execute(
+        select(Recipe).where(Recipe.id == recipe_id)
+    )
+
+    recipe = result.scalars().first()
+
+    if not recipe:
+        raise HTTPException(status_code=404, detail="Recipe entry not found")
+
+    await db.delete(recipe)
+    await db.commit()
+
+    return {"message": "Recipe entry deleted successfully"}
+
+# -------------------------------------------------------
+# UPDATE RECIPE ENTRY
+# -------------------------------------------------------
+@router.put("/{recipe_id}", response_model=RecipeResponse)
+async def update_recipe(
+    recipe_id: int,
+    recipe_data: RecipeCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    # Permission check
+    if current_user.role not in ["admin", "manager"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only admin or manager can update recipes"
+        )
+
+    # Get existing recipe
+    result = await db.execute(
+        select(Recipe).where(Recipe.id == recipe_id)
+    )
+    recipe = result.scalars().first()
+
+    if not recipe:
+        raise HTTPException(status_code=404, detail="Recipe entry not found")
+
+    # Validate product ownership
+    product_result = await db.execute(
+        select(Product).where(
+            Product.id == recipe_data.product_id,
+            Product.restaurant_id == current_user.restaurant_id
+        )
+    )
+    product = product_result.scalars().first()
+
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+
+    # Validate ingredient ownership
+    ingredient_result = await db.execute(
+        select(Ingredient).where(
+            Ingredient.id == recipe_data.ingredient_id,
+            Ingredient.restaurant_id == current_user.restaurant_id
+        )
+    )
+    ingredient = ingredient_result.scalars().first()
+
+    if not ingredient:
+        raise HTTPException(status_code=404, detail="Ingredient not found")
+
+    # Prevent duplicates
+    duplicate_check = await db.execute(
+        select(Recipe).where(
+            Recipe.product_id == recipe_data.product_id,
+            Recipe.ingredient_id == recipe_data.ingredient_id,
+            Recipe.id != recipe_id
+        )
+    )
+
+    if duplicate_check.scalars().first():
+        raise HTTPException(
+            status_code=400,
+            detail="Ingredient already exists in this recipe"
+        )
+
+    # Update fields
+    recipe.product_id = recipe_data.product_id
+    recipe.ingredient_id = recipe_data.ingredient_id
+    recipe.quantity_required = recipe_data.quantity_required
+
+    await db.commit()
+    await db.refresh(recipe)
+
+    return recipe
+
+================================================================================
+FILE: routers\settings_router.py
+================================================================================
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+from app.db.session import get_db
+from app.models.pos_models import StoreSetting
+from app.schemas.pos_schemas import SettingUpdate
+from app.core.dependencies import get_current_user
+
+router = APIRouter(tags=["Settings"])
+
+@router.get("/")
+async def get_settings(db: AsyncSession = Depends(get_db), current_user=Depends(get_current_user)):
+    result = await db.execute(select(StoreSetting))
+    settings_list = result.scalars().all()
+    return {s.key_name: s.value for s in settings_list}
+
+@router.post("/")
+async def update_setting(
+    payload: SettingUpdate, 
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(get_current_user)
+):
+    result = await db.execute(select(StoreSetting).where(StoreSetting.key_name == payload.key_name))
+    setting = result.scalars().first()
+    
+    if setting:
+        setting.value = payload.value
+    else:
+        setting = StoreSetting(key_name=payload.key_name, value=payload.value)
+        db.add(setting)
+    
+    await db.commit()
+    return {"message": "Setting updated successfully"}
+
+================================================================================
+FILE: routers\staff.py
+================================================================================
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+from typing import List
+
+from app.db.session import get_db
+from app.models.pos_models import User
+from app.schemas.pos_schemas import UserCreate, UserBase,UserUpdate
+from app.core.dependencies import get_current_user
+from app.core.security import get_password_hash as hash_password
+
+router = APIRouter(prefix="/staff", tags=["Staff"])
+
+
+# -------------------------------------------------------
+# CREATE STAFF (ADMIN ONLY)
+# -------------------------------------------------------
+@router.post("/", response_model=UserBase)
+async def create_staff(
+    staff: UserCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+
+    # Only admin can create staff
+    if current_user.role not in["admin","manager"] :
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only admin can create staff"
+        )
+
+    # Check if email already exists
+    result = await db.execute(select(User).where(User.email == staff.email))
+    existing_user = result.scalars().first()
+
+    if existing_user:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email already registered"
+        )
+
+    new_staff = User(
+        username=staff.username,
+        email=staff.email,
+        password=hash_password(staff.password),
+        role=staff.role,
+        restaurant_id=current_user.restaurant_id
+    )
+
+    db.add(new_staff)
+    await db.commit()
+    await db.refresh(new_staff)
+
+    return new_staff
+
+
+# -------------------------------------------------------
+# LIST ALL STAFF (ADMIN / MANAGER)
+# -------------------------------------------------------
+@router.get("/", response_model=List[UserBase])
+async def list_staff(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+
+    if current_user.role not in ["admin", "manager"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only admin or manager can view staff"
+        )
+
+    result = await db.execute(
+        select(User).where(User.restaurant_id == current_user.restaurant_id)
+    )
+
+    staff_list = result.scalars().all()
+
+    return staff_list
+
+
+# -------------------------------------------------------
+# DELETE STAFF (ADMIN ONLY)
+# -------------------------------------------------------
+@router.delete("/{staff_id}")
+async def delete_staff(
+    staff_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    if current_user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only admin can delete staff"
+        )
+
+    result = await db.execute(
+        select(User).where(
+            User.id == staff_id,
+            User.restaurant_id == current_user.restaurant_id
+        )
+    )
+    staff = result.scalars().first()
+
+    if not staff:
+        # ✅ Using 'detail' key consistently
+        raise HTTPException(status_code=404, detail="Staff member not found")
+
+    if staff.id == current_user.id:
+        raise HTTPException(status_code=400, detail="Cannot delete your own admin account")
+
+    await db.delete(staff)
+    await db.commit()
+
+    # ✅ Returning 'detail' instead of 'message' ensures frontend compatibility
+    return {"detail": "Staff deleted successfully"}
+
+# Add this to app/routers/staff.py
+
+@router.put("/{staff_id}")
+async def update_staff(
+    staff_id: int,
+    staff_in: UserUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    # Security: Only admins can edit staff
+    if current_user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, 
+            detail="Only admin can edit staff"
+        )
+
+    # Fetch the staff member
+    result = await db.execute(
+        select(User).where(
+            User.id == staff_id,
+            User.restaurant_id == current_user.restaurant_id
+        )
+    )
+    staff = result.scalars().first()
+
+    if not staff:
+        raise HTTPException(status_code=404, detail="Staff member not found")
+
+    # Update fields dynamically
+    update_data = staff_in.dict(exclude_unset=True)
+    
+    if "password" in update_data:
+        update_data["password"] = hash_password(update_data["password"])
+
+    for field, value in update_data.items():
+        setattr(staff, field, value)
+
+    await db.commit()
+    await db.refresh(staff)
+    return staff
+
+
+
+================================================================================
+FILE: schemas\pos_schemas.py
+================================================================================
+
+from pydantic import BaseModel, EmailStr
+from typing import List, Optional
+from decimal import Decimal
+from datetime import datetime
+from pydantic import BaseModel, Field # Import Field
+# --- AUTH SCHEMAS ---
+class UserBase(BaseModel):
+    username: str
+    email: EmailStr
+    role: str = "cashier || manager || admin"
+
+class UserCreate(UserBase):
+    password: str
+
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
+
+class Token(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserBase
+
+# --- PRODUCT SCHEMAS ---
+class ProductBase(BaseModel):
+    name: str
+    price: float = Field(..., ge=0, description="Price cannot be negative")
+    stock: int = Field(default=0, ge=0, description="Stock cannot be negative")
+    category: str
+
+# This is what the Router was looking for
+class ProductCreate(ProductBase):
+    pass
+
+class ProductResponse(ProductBase):
+    id: int
+
+    class Config:
+        from_attributes = True
+
+# --- ORDER SCHEMAS ---
+class OrderItemCreate(BaseModel):
+    product_id: int
+    quantity: int
+    subtotal: Decimal
+
+class OrderCreate(BaseModel):
+    total_amount: Decimal
+    payment_method: str  # upi, cash, card
+    token:int
+    items: List[OrderItemCreate]
+
+class OrderResponse(BaseModel):
+    id: int
+    total_amount: Decimal
+    payment_method: str
+    payment_status: str
+    status: str
+    created_at: datetime
+    token: Optional[str]
+
+    class Config:
+        from_attributes = True
+
+# --- SETTINGS SCHEMAS ---
+class SettingUpdate(BaseModel):
+    key_name: str
+    value: str
+
+class IngredientCreate(BaseModel):
+    name: str
+    unit: str
+    current_stock: int = Field(default=0, ge=0, description="Stock cannot be negative")
+    min_stock: int = Field(default=0, ge=0, description="Minimum stock cannot be negative")
+
+class IngredientResponse(BaseModel):
+    id: int
+    name: str
+    unit: str
+    current_stock: int
+    min_stock: int
+
+    class Config:
+        from_attributes = True
+
+class RecipeCreate(BaseModel):
+    product_id: int
+    ingredient_id: int
+    quantity_required: float = Field(..., gt=0, description="Quantity must be greater than zero")
+
+
+class RecipeResponse(BaseModel):
+    id: int
+    product_id: int
+    ingredient_id: int
+    quantity_required: int
+
+    class Config:
+        from_attributes = True
+        
+# Add this to app/schemas/pos_schemas.py
+
+class UserUpdate(BaseModel):
+    username: Optional[str] = None
+    email: Optional[EmailStr] = None
+    role: Optional[str] = None
+    password: Optional[str] = None # Optional: allows changing passwords
+
+================================================================================
+FILE: services\serial_service.py
+================================================================================
+
+import serial
+import logging
+from app.core.config import settings
+
+class SerialService:
+    def __init__(self):
+        self.port = None
+        self.initialize_port()
+
+    def initialize_port(self):
+        print(f"🔌 Attempting to connect to ESP32 on: {settings.PREFERRED_PORT}")
+        try:
+            self.port = serial.Serial(
+                port=settings.PREFERRED_PORT,
+                baudrate=settings.BAUD_RATE,
+                timeout=1
+            )
+            print(f"✅ ESP32 Connected on {settings.PREFERRED_PORT}")
+        except Exception as e:
+            print(f"⚠️ ESP32 Not Found ({str(e)}). Server continuing in 'Simulation Mode'.")
+            self.port = None
+
+    def send_token(self, token: str):
+        """
+        Sends a token to the ESP32 via UART.
+        Matches the behavior of sendTokenToESP in Node.js.
+        """
+        if not self.port or not self.port.is_open:
+            print(f"⚠️ ESP Disconnected. Skipping token '{token}' send.")
+            return False
+        
+        try:
+            message = f"{token}\n".encode('utf-8')
+            self.port.write(message)
+            print(f"🚀 Token '{token}' sent to ESP32")
+            return True
+        except Exception as e:
+            print(f"⚠️ Failed to write to Serial: {str(e)}")
+            return False
+
+# Global instance
+serial_bus = SerialService()
