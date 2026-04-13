@@ -1,4 +1,3 @@
-// ✅ Added useCallback to the imports
 import React, { useEffect, useState, useMemo, useRef, useCallback } from "react";
 import {
   LogOut,
@@ -27,12 +26,13 @@ import InventoryManager from "./InventoryManager";
 import ManagerDashboard from "./ManagerDashboard";
 import ProductManagement from "./ProductManagement";
 import RecipeManager from "./RecipeManager";
+
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+
 const apiRequest = async (url, options = {}) => {
   const token = localStorage.getItem("auth_token");
-  // Ensure we don't have double slashes if the user provided one in .env
-  const cleanUrl = url.replace(/([^:]\/)\/+/g, "$1"); 
-  
+  const cleanUrl = url.replace(/([^:]\/)\/+/g, "$1");
+
   const headers = {
     "Content-Type": "application/json",
     ...options.headers,
@@ -40,17 +40,14 @@ const apiRequest = async (url, options = {}) => {
   };
 
   const response = await fetch(cleanUrl, { ...options, headers });
-  
+
   if (response.status === 401) {
     localStorage.removeItem("auth_token");
     localStorage.removeItem("user_role");
-    window.location.reload(); 
+    window.location.reload();
   }
   return response;
 };
-
-
- 
 
 export default function RestaurantVendorUI({
   user,
@@ -58,12 +55,11 @@ export default function RestaurantVendorUI({
   isDarkMode,
   onToggleTheme,
 }) {
- 
   const theme = getTheme(isDarkMode);
   const token = localStorage.getItem("auth_token");
-  const getUsername = () => 
-  user?.username || localStorage.getItem("username") || "User";
-  // Helpers
+
+  const getUsername = () =>
+    user?.username || localStorage.getItem("username") || "User";
   const getRestaurantId = () =>
     user?.restaurantId || user?.user?.restaurantId || user?.restaurant_id || 1;
   const getUserRole = () =>
@@ -71,6 +67,7 @@ export default function RestaurantVendorUI({
     user?.user?.role ||
     localStorage.getItem("user_role") ||
     "cashier";
+
   const userRole = getUserRole();
   const displayName = getUsername();
 
@@ -83,7 +80,7 @@ export default function RestaurantVendorUI({
   const [usersList, setUsersList] = useState([]);
   const [salesHistory, setSalesHistory] = useState([]);
   const [reportDate, setReportDate] = useState(
-    new Date().toLocaleDateString('en-CA')
+    new Date().toLocaleDateString("en-CA")
   );
   const [showActiveOrders, setShowActiveOrders] = useState(false);
   const [showCheckout, setShowCheckout] = useState(false);
@@ -91,11 +88,9 @@ export default function RestaurantVendorUI({
     ["admin", "manager"].includes(userRole) ? "dashboard" : "pos"
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
-
   const [dockConnected, setDockConnected] = useState(false);
-  // Add this with your other refs/state
   const portRef = useRef(null);
-  // Admin State (Shared with POSView)
+
   const [isAddingItem, setIsAddingItem] = useState(false);
   const [newItem, setNewItem] = useState({
     name: "",
@@ -112,21 +107,31 @@ export default function RestaurantVendorUI({
     role: "cashier",
   });
   const [isHistoryLoading, setIsHistoryLoading] = useState(false);
-  // POS Logic
+
   const [selectedToken, setSelectedToken] = useState("1");
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [discount, setDiscount] = useState(0);
   const [taxRate] = useState(5);
-  const [settings, setSettings,] = useState({ upiId: "", payeeName: "",kitchenCapacity: 20 });
+  const [settings, setSettings] = useState({
+    upiId: "",
+    payeeName: "",
+    kitchenCapacity: 20,
+  });
   const [activeUpiData, setActiveUpiData] = useState(null);
 
   const hasFetched = useRef(false);
   const [editingUser, setEditingUser] = useState(null);
 
+  // --- Dialog State ---
+  const [showMissingDialog, setShowMissingDialog] = useState(false);
+  const [missingMessage, setMissingMessage] = useState("");
+  const [generalErrorDialog, setGeneralErrorDialog] = useState(false);
+  const [generalErrorMessage, setGeneralErrorMessage] = useState("");
+
   // --- API ---
   const refreshProducts = async () => {
     try {
-      const res = await apiRequest(`${API_URL}/products/`)
+      const res = await apiRequest(`${API_URL}/products/`);
       if (res.ok) {
         const list = await res.json();
         const productList = Array.isArray(list) ? list : list.products || [];
@@ -138,12 +143,12 @@ export default function RestaurantVendorUI({
           if (!grouped[cat]) grouped[cat] = [];
           cats.add(cat);
           grouped[cat].push({
-          id: Number(p.id),
-          name: p.name,
-          price: p.price !== null ? Number(p.price) : 0,
-          stock: p.stock !== null ? Number(p.stock) : 0,
-          category: cat,
-          image_url: p.image_url || null, // ✅ add this
+            id: Number(p.id),
+            name: p.name,
+            price: p.price !== null ? Number(p.price) : 0,
+            stock: p.stock !== null ? Number(p.stock) : 0,
+            category: cat,
+            image_url: p.image_url || null,
           });
         });
         setMenu(grouped);
@@ -156,7 +161,7 @@ export default function RestaurantVendorUI({
 
   const refreshUsers = async () => {
     try {
-      const userRes = await apiRequest(`${API_URL}/staff/`)
+      const userRes = await apiRequest(`${API_URL}/staff/`);
       if (userRes.ok) setUsersList(await userRes.json());
     } catch (e) {
       console.error(e);
@@ -169,26 +174,22 @@ export default function RestaurantVendorUI({
       if (res.ok) {
         const serverOrders = await res.json();
         if (Array.isArray(serverOrders)) {
-          // ✅ FIX: Strict filter for "active" status
           const activeOnly = serverOrders.filter(
             (o) => (o.status || "").toLowerCase() === "active"
           );
-
           setOrders(
             activeOnly.map((o) => ({
               ...o,
-              // Use the actual backend keys
               startedAt: o.created_at || o.startedAt || Date.now(),
               paymentMethod: (o.payment_method || "cash").toLowerCase(),
               total: Number(o.total_amount || 0),
-              // Ensure items are mapped correctly so they don't show as empty on refresh
-              items: (o.items || []).map(it => {
-                const product = rawProducts.find(p => p.id === it.product_id);
+              items: (o.items || []).map((it) => {
+                const product = rawProducts.find((p) => p.id === it.product_id);
                 return {
                   name: product ? product.name : "Item",
-                  quantity: it.quantity
+                  quantity: it.quantity,
                 };
-              })
+              }),
             }))
           );
         }
@@ -197,24 +198,26 @@ export default function RestaurantVendorUI({
       console.error("Polling error:", e);
     }
   };
-  const fetchSalesHistory = useCallback(async (date) => {
-    if (activeTab !== "dashboard") return;
-  
-    setIsHistoryLoading(true);
-    try {
-      const res = await apiRequest(`${API_URL}/orders/history?date=${date}`);
-      if (!res.ok) throw new Error("Failed to fetch history");
-  
-      const data = await res.json();
-      setSalesHistory(data.orders || []);
-    } catch (err) {
-      console.error("Sales history fetch failed:", err);
-      setSalesHistory([]);
-    } finally {
-      // Add a slight delay so the user sees the transition
-      setTimeout(() => setIsHistoryLoading(false), 300);
-    }
-  }, [activeTab]); // Removed API_URL from deps if it's a constant to be safer
+
+  const fetchSalesHistory = useCallback(
+    async (date) => {
+      if (activeTab !== "dashboard") return;
+      setIsHistoryLoading(true);
+      try {
+        const res = await apiRequest(`${API_URL}/orders/history?date=${date}`);
+        if (!res.ok) throw new Error("Failed to fetch history");
+        const data = await res.json();
+        setSalesHistory(data.orders || []);
+      } catch (err) {
+        console.error("Sales history fetch failed:", err);
+        setSalesHistory([]);
+      } finally {
+        setTimeout(() => setIsHistoryLoading(false), 300);
+      }
+    },
+    [activeTab]
+  );
+
   useEffect(() => {
     if (hasFetched.current) return;
     hasFetched.current = true;
@@ -222,10 +225,14 @@ export default function RestaurantVendorUI({
       await refreshProducts();
       await fetchActiveOrders();
       try {
-        const sRes = await apiRequest(`${API_URL}/settings/`)
+        const sRes = await apiRequest(`${API_URL}/settings/`);
         if (sRes.ok) {
           const s = await sRes.json();
-          setSettings({ upiId: s.upi_id, payeeName: s.payee_name ,kitchenCapacity: s.kitchen_capacity || 20});
+          setSettings({
+            upiId: s.upi_id,
+            payeeName: s.payee_name,
+            kitchenCapacity: s.kitchen_capacity || 20,
+          });
         }
         if (userRole === "admin") await refreshUsers();
       } catch (e) {}
@@ -249,7 +256,6 @@ export default function RestaurantVendorUI({
 
   // --- HANDLERS ---
 
-  // 1. ADD Product
   const handleAdminAddProduct = async (formData) => {
     try {
       const payload = {
@@ -258,27 +264,22 @@ export default function RestaurantVendorUI({
         stock: Number(formData.stock) || 0,
         category: formData.category,
       };
-  
       const res = await apiRequest(`${API_URL}/products/`, {
         method: "POST",
         body: JSON.stringify(payload),
       });
-  
       const data = await res.json();
-  
       if (!res.ok) {
         console.error("Add failed:", data);
         alert(data.detail || "Failed to add product");
         return;
       }
-  
       await refreshProducts();
     } catch (err) {
       console.error("Add error:", err);
     }
   };
 
-  // 2. UPDATE Product (New Function for PUT Route)
   const handleAdminUpdateProduct = async (formData) => {
     try {
       const payload = {
@@ -287,23 +288,16 @@ export default function RestaurantVendorUI({
         stock: Number(formData.stock) || 0,
         category: formData.category,
       };
-  
-      const res = await apiRequest(
-        `${API_URL}/products/${formData.id}`,
-        {
-          method: "PUT",
-          body: JSON.stringify(payload),
-        }
-      );
-  
+      const res = await apiRequest(`${API_URL}/products/${formData.id}`, {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
       const data = await res.json();
-  
       if (!res.ok) {
         console.error("Update failed:", data);
         alert(data.detail || "Failed to update product");
         return;
       }
-  
       await refreshProducts();
     } catch (err) {
       console.error("Update error:", err);
@@ -337,23 +331,18 @@ export default function RestaurantVendorUI({
       alert(err.message);
     }
   };
-  
+
   const handleAdminDeleteUser = async (id) => {
     if (!confirm("Are you sure you want to delete this staff member?")) return;
-  
     try {
       const res = await apiRequest(`${API_URL}/staff/${id}`, {
         method: "DELETE",
       });
-  
       const data = await res.json().catch(() => ({}));
-  
       if (!res.ok) {
-        // ✅ Now alerts the actual error string
         alert(data.detail || "Failed to delete staff member");
         return;
       }
-  
       setUsersList((prev) => prev.filter((u) => u.id !== id));
     } catch (err) {
       console.error("Delete error:", err);
@@ -366,10 +355,7 @@ export default function RestaurantVendorUI({
       if ("serial" in navigator) {
         const port = await navigator.serial.requestPort();
         await port.open({ baudRate: 9600 });
-
-        // STORE THE PORT HERE
         portRef.current = port;
-
         setDockConnected(true);
         alert("✅ Dock Connected Successfully!");
       } else {
@@ -382,58 +368,41 @@ export default function RestaurantVendorUI({
   };
 
   const sendToDock = async (tokenNum) => {
-    // Check if port exists and is writable
     if (!dockConnected || !portRef.current || !portRef.current.writable) {
       alert("Dock not connected or not writable! Please connect dock.");
       return;
     }
-
-    // 1. Get the writer
     const writer = portRef.current.writable.getWriter();
-
     try {
-      // 2. Write the data
-
       console.log(`Sending Token ${tokenNum} to Dock...`);
-
       const data = new TextEncoder().encode(`${tokenNum}\n`);
       await writer.write(data);
     } catch (error) {
       console.error("Error writing to serial port:", error);
       alert("Failed to send to dock");
     } finally {
-      // 3. CRITICAL: Release the lock so the port can be used again later
       writer.releaseLock();
     }
   };
 
-  // Cart Logic
+  // --- CART LOGIC ---
   const cartSubtotal = cart.reduce((s, i) => s + i.price * i.quantity, 0);
   const taxAmount = Math.max(0, cartSubtotal - discount) * (taxRate / 100);
-  const grandTotal = Math.round(
-    Math.max(0, cartSubtotal - discount) + taxAmount
-  );
+  const grandTotal = Math.round(Math.max(0, cartSubtotal - discount) + taxAmount);
 
-  // Find this line in RestaurantVendorUI.jsx (around line 325)
-const availableTokens = useMemo(() => {
-  const used = orders.map((o) => String(o.token));
-  // ✅ Change length from 6 to 8
-  return Array.from({ length: 8 }, (_, i) => String(i + 1)).filter(
-    (t) => !used.includes(t)
-  );
-}, [orders]);
+  const availableTokens = useMemo(() => {
+    const used = orders.map((o) => String(o.token));
+    return Array.from({ length: 8 }, (_, i) => String(i + 1)).filter(
+      (t) => !used.includes(t)
+    );
+  }, [orders]);
 
-  // Only auto-switch if the CURRENT selected token is actually in use (invalid)
-  // or if no token is selected at all.
   useEffect(() => {
     if (availableTokens.length > 0) {
-      // If current selection is valid, DO NOTHING. Keep user selection.
       if (availableTokens.includes(selectedToken)) return;
-
-      // If current selection is invalid (used), pick the first available one.
       setSelectedToken(availableTokens[0]);
     }
-  }, [availableTokens, selectedToken]); // Keep dependencies the same
+  }, [availableTokens, selectedToken]);
 
   const addToCart = (item) =>
     setCart((p) => {
@@ -444,6 +413,7 @@ const availableTokens = useMemo(() => {
           )
         : [...p, { ...item, quantity: 1 }];
     });
+
   const removeFromCart = (item) =>
     setCart((p) => {
       const f = p.find((i) => i.id === item.id);
@@ -454,33 +424,95 @@ const availableTokens = useMemo(() => {
       );
     });
 
-  // --- 1. FIXED: Handle the Checkout Button Click ---
-  const handleCheckoutClick = () => {
-    // FORCE a log to see if the function even fires
+  // --- Opens CheckoutModal after validation passes ---
+  const openCheckoutModal = () => {
+    setActiveUpiData(null);
+    if (dockConnected && selectedToken) {
+      sendToDock(selectedToken);
+    } else {
+      console.warn("Signal not sent: Dock not connected or Token missing.");
+    }
+    setShowCheckout(true);
+  };
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // STEP 1: User clicks "Confirm Order"
+  // → Run inventory check
+  // → On success: open CheckoutModal
+  // → On missing ingredients: show dialog (do NOT open CheckoutModal)
+  // ─────────────────────────────────────────────────────────────────────────────
+  const handleCheckoutClick = async () => {
+    if (cart.length === 0) return;
+
     if (orders.length >= settings.kitchenCapacity) {
       const proceed = window.confirm(
         `⚠️ WARNING: Kitchen is at capacity (${orders.length}/${settings.kitchenCapacity}).\n\nPlacing this order may cause significant delays. Continue?`
       );
       if (!proceed) return;
     }
-    console.log("!!! handleCheckoutClick TRIGGERED !!!");
-    console.log("Current selectedToken:", selectedToken);
-    console.log("Dock Status:", dockConnected);
-    setActiveUpiData(null);
-    if (dockConnected && selectedToken) {
-      console.log(`Sending token ${selectedToken} to dock hardware...`);
-      sendToDock(selectedToken);
-    } else {
-      console.warn("Signal not sent: Dock not connected or Token missing.");
+
+    // FIX 1: Payload must perfectly match your backend OrderCreate schema
+    const validationPayload = {
+      total_amount: grandTotal,
+      payment_method: "cash", // Dummy value just to pass Pydantic validation
+      token: Number(selectedToken) || 1, // Dummy value
+      override_missing_ingredients: false, 
+      items: cart.map((i) => ({
+        product_id: i.id,
+        quantity: i.quantity,
+        subtotal: i.price * i.quantity, // Backend expects subtotal, not price
+      })),
+    };
+
+    try {
+      const res = await apiRequest(`${API_URL}/orders/check-inventory`, {
+        method: "POST",
+        body: JSON.stringify(validationPayload),
+      });
+
+      let data;
+      try {
+        data = await res.json();
+      } catch (err) {
+        console.error("Invalid JSON from backend:", err);
+        return;
+      }
+
+      // FIX 2: Stop execution if backend throws 422, 500, etc.
+      if (!res.ok) {
+        console.error("Validation API error:", data);
+        setGeneralErrorMessage(
+          typeof data?.detail === "string" 
+            ? data.detail 
+            : "Validation request failed. Check server logs."
+        );
+        setGeneralErrorDialog(true);
+        return;
+      }
+
+      if (data?.can_fulfill === false) {
+        const missingNames =
+          data.missing_items?.map((i) => i.product_name)?.join(", ") ||
+          "Some ingredients are missing";
+        setMissingMessage(missingNames);
+        setShowMissingDialog(true);
+        return; 
+      }
+
+      openCheckoutModal();
+    } catch (err) {
+      console.error("Inventory check failed:", err);
+      return;
     }
+  };   // ← ADD THIS LINE — closes handleCheckoutClick
+  // ─────────────
 
-    setShowCheckout(true);
-  };
-
-  // --- 2. FIXED: Handle the Database Save ---
+  // ─────────────────────────────────────────────────────────────────────────────
+  // STEP 4: finalizeOrder — called ONLY from CheckoutModal via onConfirm
+  // ALWAYS sends override_missing_ingredients: true
+  // NO validation here — validation already happened in handleCheckoutClick
+  // ─────────────────────────────────────────────────────────────────────────────
   const finalizeOrder = async (payData) => {
-    console.log("FINALIZE ORDER CALLED:", payData);
-    
     if (payData?.paymentMethod === "upi" && !activeUpiData) {
       const qrConfig = {
         pa: settings.upiId,
@@ -492,87 +524,105 @@ const availableTokens = useMemo(() => {
       return;
     }
 
-    let method = typeof payData === "object" ? payData.paymentMethod : payData;
+    const method =
+      typeof payData === "object" ? payData.paymentMethod : payData;
     const tokenToSave = Number(selectedToken);
-    const localItems = cart.map(i => ({ name: i.name, quantity: i.quantity }));
+    const localItems = cart.map((i) => ({ name: i.name, quantity: i.quantity }));
+    const snapshotTotal = grandTotal; 
 
     const payload = {
-      total_amount: grandTotal,
+      total_amount: snapshotTotal,
       payment_method: method,
       token: tokenToSave,
+      override_missing_ingredients: true, 
       items: cart.map((i) => ({
         product_id: i.id,
         quantity: i.quantity,
-        subtotal: i.price * i.quantity
+        subtotal: i.price * i.quantity,
       })),
     };
-  
+
     try {
       const res = await apiRequest(`${API_URL}/orders/`, {
         method: "POST",
         body: JSON.stringify(payload),
       });
-  
+
       const r = await res.json();
-      if (!res.ok) throw new Error(r.detail || "Order failed");
-  
-      if (method === "upi" && !payData.confirmed) {
-         const qrConfig = { pa: settings.upiId, pn: settings.payeeName, cu: "INR" };
-         const qrUrl = getUPIQR(qrConfig, grandTotal, tokenToSave, r.id);
-         setActiveUpiData({ qr: qrUrl });
+      if (!res.ok) throw new Error(r.detail || r.message || "Order failed");
+
+      if (method === "upi" && !payData?.confirmed) {
+        const qrConfig = {
+          pa: settings.upiId,
+          pn: settings.payeeName,
+          cu: "INR",
+        };
+        const qrUrl = getUPIQR(qrConfig, snapshotTotal, tokenToSave, r.id);
+        setActiveUpiData({ qr: qrUrl });
       } else {
-        // ✅ KITCHEN FIX: Use "active" status to match server-side polling filter
         const newO = {
           id: r.id,
           token: tokenToSave,
           items: localItems,
           startedAt: new Date().toISOString(),
-          total: grandTotal,
-          status: "active", 
+          total: snapshotTotal,
+          status: "active",
         };
-  
-        setOrders((p) => [newO, ...p]);
-        
-        // ✅ STOCK FIX: Immediately trigger product refresh to update card counts
-        await refreshProducts();
 
+        setOrders((p) => [newO, ...p]);
+        await refreshProducts();
         setCart([]);
         setDiscount(0);
         setShowCheckout(false);
         setActiveUpiData(null);
       }
     } catch (e) {
-      alert(e.message);
-      setShowCheckout(false);
+      setGeneralErrorMessage(e.message);
+      setGeneralErrorDialog(true);
     }
+  };
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // handlePaymentSuccess — called by CheckoutModal after UPI confirmed
+  // Does NOT call finalizeOrder again — delegates directly
+  // ─────────────────────────────────────────────────────────────────────────────
+  const handlePaymentSuccess = async (method) => {
+    await finalizeOrder({ paymentMethod: method, confirmed: true });
+    setTimeout(fetchActiveOrders, 500);
+  };
+
+  // --- Missing Ingredients Dialog handlers ---
+  const handleRemoveProblematicProduct = () => {
+    const lowerError = missingMessage.toLowerCase();
+    const problematicItems = cart.filter((item) =>
+      lowerError.includes(item.name.toLowerCase())
+    );
+    if (problematicItems.length > 0) {
+      setCart((prev) =>
+        prev.filter((i) => !problematicItems.some((p) => p.id === i.id))
+      );
+    }
+    setShowMissingDialog(false);
+  };
+
+  const handleContinueAnyway = () => {
+    setShowMissingDialog(false);
+    openCheckoutModal();
   };
 
   const handleMarkReady = async (id) => {
     if (!confirm("Complete Order?")) return;
-  
     try {
       const res = await apiRequest(`${API_URL}/orders/${id}/complete`, {
         method: "PUT",
       });
-  
       const data = await res.json();
-  
       if (!res.ok) throw new Error(data.detail || "Failed to complete order");
-  
       setOrders((p) => p.filter((o) => String(o.id) !== String(id)));
     } catch (e) {
       console.error("Complete order error:", e);
       alert(e.message);
     }
-  };
-
-  const handlePaymentSuccess = async(method) => {
-    setCart([]);
-    setDiscount(0);
-    setActiveUpiData(null);
-    await finalizeOrder({ paymentMethod: method,confirmed: true });
-    setShowCheckout(false);
-    setTimeout(fetchActiveOrders, 500);
   };
 
   return (
@@ -593,70 +643,81 @@ const availableTokens = useMemo(() => {
           </div>
           <nav className="flex items-center gap-1">
             {[
-            {
-              id: "dashboard",
-              icon: LayoutDashboard,
-              label: "Dashboard",
-              roles: ["admin", "manager"],
-            },
-            {
-              id: "pos",
-              icon: Coffee,
-              label: "MENU",
-              roles: ["cashier"],
-            },
-            {
-              id: "products",
-              icon: Box,
-              label: "Products",
-              roles: ["admin", "manager"],
-            },
-            {
-              id: "kitchen",
-              icon: Bell,
-              label: "Kitchen",
-              roles: ["cashier", "manager"],
-              action: () => setShowActiveOrders(true),
-              badge: orders.length,
-              isCritical: orders.length >= settings.kitchenCapacity
-            },
-            {
-              id: "users",
-              icon: User,
-              label: "Staff",
-              roles: ["admin","manager"],
-            },
-            {
-              id: "inventory",
-              icon: Box,
-              label: "Inventory",
-              roles: ["admin", "manager"],
-            },
-            {
-              id: "recipes",
-              icon: BookOpen,
-              label: "Recipes",
-              roles: ["admin","manager"]
-            }
-          ].map(
+              {
+                id: "dashboard",
+                icon: LayoutDashboard,
+                label: "Dashboard",
+                roles: ["admin", "manager"],
+              },
+              {
+                id: "pos",
+                icon: Coffee,
+                label: "MENU",
+                roles: ["cashier"],
+              },
+              {
+                id: "products",
+                icon: Box,
+                label: "Products",
+                roles: ["admin", "manager"],
+              },
+              {
+                id: "kitchen",
+                icon: Bell,
+                label: "Kitchen",
+                roles: ["cashier", "manager"],
+                action: () => setShowActiveOrders(true),
+                badge: orders.length,
+                isCritical: orders.length >= settings.kitchenCapacity,
+              },
+              {
+                id: "users",
+                icon: User,
+                label: "Staff",
+                roles: ["admin", "manager"],
+              },
+              {
+                id: "inventory",
+                icon: Box,
+                label: "Inventory",
+                roles: ["admin", "manager"],
+              },
+              {
+                id: "recipes",
+                icon: BookOpen,
+                label: "Recipes",
+                roles: ["admin", "manager"],
+              },
+            ].map(
               (item) =>
-              (!item.roles || item.roles.includes(userRole)) && (
-                <button
-                key={item.id}
-                onClick={() => item.action ? item.action() : setActiveTab(item.id)}
-                className={`flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium transition-colors relative
-                ${activeTab === item.id && !item.action ? `${theme.bg.active} ${theme.text.main}` : theme.button.ghost}
-                ${item.id === 'kitchen' && orders.length >= settings.kitchenCapacity ? 'text-red-500 animate-pulse bg-red-500/10' : ''}`}
-              >
-                <item.icon size={16} className={item.id === 'kitchen' && orders.length >= settings.kitchenCapacity ? 'text-red-500' : ''} />
-                <span>{item.label}</span>
-                {/* Update badge styling */}
-                {item.badge > 0 && (
-                  <span className={`${orders.length >= settings.kitchenCapacity ? 'bg-red-600' : 'bg-blue-600'} text-white text-[10px] min-w-[18px] h-[18px] rounded-full flex items-center justify-center`}>
-                    {item.badge}
-                  </span>
-                )}
-              </button>
+                (!item.roles || item.roles.includes(userRole)) && (
+                  <button
+                    key={item.id}
+                    onClick={() =>
+                      item.action ? item.action() : setActiveTab(item.id)
+                    }
+                    className={`flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium transition-colors relative
+                    ${activeTab === item.id && !item.action ? `${theme.bg.active} ${theme.text.main}` : theme.button.ghost}
+                    ${item.id === "kitchen" && orders.length >= settings.kitchenCapacity ? "text-red-500 animate-pulse bg-red-500/10" : ""}`}
+                  >
+                    <item.icon
+                      size={16}
+                      className={
+                        item.id === "kitchen" &&
+                        orders.length >= settings.kitchenCapacity
+                          ? "text-red-500"
+                          : ""
+                      }
+                    />
+                    <span>{item.label}</span>
+                    {item.badge > 0 && (
+                      <span
+                        className={`${orders.length >= settings.kitchenCapacity ? "bg-red-600" : "bg-blue-600"} text-white text-[10px] min-w-[18px] h-[18px] rounded-full flex items-center justify-center`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
                 )
             )}
           </nav>
@@ -671,10 +732,7 @@ const availableTokens = useMemo(() => {
                   : `${theme.border.default} ${theme.button.ghost}`
               }`}
             >
-              <Wifi
-                size={16}
-                className={dockConnected ? "animate-pulse" : ""}
-              />
+              <Wifi size={16} className={dockConnected ? "animate-pulse" : ""} />
               <span className="hidden sm:inline">
                 {dockConnected ? "Dock" : "Connect"}
               </span>
@@ -721,83 +779,78 @@ const availableTokens = useMemo(() => {
       {/* Main Content */}
       <main className={`flex-1 flex flex-col overflow-hidden ${theme.bg.main}`}>
         <div className="flex-1 overflow-y-auto p-0 relative">
-        {activeTab === "dashboard" && ["admin","manager"].includes(userRole) && (
-  <div className="p-8">
-    <SalesReport
-      history={salesHistory}
-      reportDate={reportDate}
-      setReportDate={setReportDate}
-      fetchSalesHistory={fetchSalesHistory} // This triggers the API
-      isHistoryLoading={isHistoryLoading}
-      isDarkMode={isDarkMode}
-    />
-  </div>
-)}
+          {activeTab === "dashboard" && ["admin", "manager"].includes(userRole) && (
+            <div className="p-8">
+              <SalesReport
+                history={salesHistory}
+                reportDate={reportDate}
+                setReportDate={setReportDate}
+                fetchSalesHistory={fetchSalesHistory}
+                isHistoryLoading={isHistoryLoading}
+                isDarkMode={isDarkMode}
+              />
+            </div>
+          )}
 
-        {activeTab === "dashboard" && userRole === "manager" && (
-          <div className="p-8">
-            <ManagerDashboard
+          {activeTab === "dashboard" && userRole === "manager" && (
+            <div className="p-8">
+              <ManagerDashboard apiRequest={apiRequest} isDarkMode={isDarkMode} />
+            </div>
+          )}
+
+          {activeTab === "pos" && userRole === "cashier" && (
+            <POSView
+              menu={menu}
+              categories={categories}
+              cart={cart}
+              selectedCategory={selectedCategory}
+              setSelectedCategory={setSelectedCategory}
+              availableTokens={availableTokens}
+              selectedToken={selectedToken}
+              onSetToken={setSelectedToken}
+              onAddToCart={addToCart}
+              onRemoveFromCart={removeFromCart}
+              onCheckout={handleCheckoutClick}
+              isDarkMode={isDarkMode}
+              discount={discount}
+              setDiscount={setDiscount}
+              taxRate={taxRate}
+            />
+          )}
+
+          {activeTab === "products" && ["admin", "manager"].includes(userRole) && (
+            <ProductManagement
+              rawProducts={rawProducts}
+              categories={categories}
+              isDarkMode={isDarkMode}
+              onAdd={handleAdminAddProduct}
+              onUpdate={handleAdminUpdateProduct}
+              onDelete={(id) => {
+                if (confirm("Delete?"))
+                  apiRequest(`${API_URL}/products/${id}`, {
+                    method: "DELETE",
+                  }).then(refreshProducts);
+              }}
+            />
+          )}
+
+          {activeTab === "inventory" && ["admin", "manager"].includes(userRole) && (
+            <InventoryManager apiRequest={apiRequest} isDarkMode={isDarkMode} />
+          )}
+
+          {activeTab === "recipes" && ["admin", "manager"].includes(userRole) && (
+            <RecipeManager
               apiRequest={apiRequest}
               isDarkMode={isDarkMode}
+              products={rawProducts}
             />
-          </div>
-        )}
-  
-  {activeTab === "pos" && userRole === "cashier" && (
-  <POSView
-    menu={menu}
-    categories={categories}
-    cart={cart}
-    selectedCategory={selectedCategory}
-    setSelectedCategory={setSelectedCategory}
-    availableTokens={availableTokens}
-    selectedToken={selectedToken}
-    onSetToken={setSelectedToken}
-    onAddToCart={addToCart}
-    onRemoveFromCart={removeFromCart}
-    onCheckout={handleCheckoutClick}
-    isDarkMode={isDarkMode}
-    discount={discount}
-    setDiscount={setDiscount}
-    taxRate={taxRate}
-  />
-)}
-{activeTab === "products" && ["admin","manager"].includes(userRole) && (
-  <ProductManagement
-    rawProducts={rawProducts}
-    categories={categories}
-    isDarkMode={isDarkMode}
-    onAdd={handleAdminAddProduct}
-    onUpdate={handleAdminUpdateProduct}
-    onDelete={(id) => {
-      if (confirm("Delete?"))
-        apiRequest(`${API_URL}/products/${id}`, {
-          method: "DELETE",
-        }).then(refreshProducts);
-    }}
-  />
-)}
-          {activeTab === "inventory" && ["admin","manager"].includes(userRole) && (
-  <InventoryManager
-    apiRequest={apiRequest}
-    isDarkMode={isDarkMode}
-  />
-)}
-{activeTab === "recipes" && ["admin","manager"].includes(userRole) && (
-  <RecipeManager
-    apiRequest={apiRequest}
-    isDarkMode={isDarkMode}
-    products={rawProducts}
-  />
-)}
-          {activeTab === "users" && ["admin","manager"].includes(userRole) && (
-            
+          )}
+
+          {activeTab === "users" && ["admin", "manager"].includes(userRole) && (
             <div className="max-w-4xl mx-auto p-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
               <h2 className="text-2xl font-semibold mb-8">Staff Management</h2>
               <div
-                className={`p-6 rounded-lg border mb-8 ${COMMON_STYLES.card(
-                  isDarkMode
-                )}`}
+                className={`p-6 rounded-lg border mb-8 ${COMMON_STYLES.card(isDarkMode)}`}
               >
                 <h3
                   className={`text-sm font-semibold mb-4 flex items-center gap-2 ${theme.text.main}`}
@@ -880,45 +933,46 @@ const availableTokens = useMemo(() => {
                 </div>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {usersList.map((u) => (
-        <div
-          key={u.id}
-          className={`p-5 rounded-lg border flex justify-between items-center group transition-colors ${COMMON_STYLES.card(isDarkMode)}`}
-        >
-          <div className="flex items-center gap-4">
-            <div className={`p-3 rounded-md ${theme.bg.subtle}`}>
-              <User size={20} />
-            </div>
-            <div>
-              <p className="font-medium text-sm">{u.username}</p>
-              <p className={`text-xs font-medium ${theme.text.tertiary}`}>{u.role}</p>
-              <p className={`text-xs ${theme.text.muted}`}>{u.email}</p>
-            </div>
-          </div>
-          
-          <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-all">
-            <button
-              onClick={() => setEditingUser(u)}
-              className={`p-2 rounded-md hover:bg-blue-500/10 text-blue-500 transition-colors`}
-            >
-              <Settings size={18} />
-            </button>
-
-            <button
-              onClick={() => handleAdminDeleteUser(u.id)}
-              className={`p-2 rounded-md hover:bg-red-500/10 text-red-500 transition-colors`}
-            >
-              <Trash2 size={16} />
-            </button>
-          </div>
-        </div>
-      ))}
+                {usersList.map((u) => (
+                  <div
+                    key={u.id}
+                    className={`p-5 rounded-lg border flex justify-between items-center group transition-colors ${COMMON_STYLES.card(isDarkMode)}`}
+                  >
+                    <div className="flex items-center gap-4">
+                      <div className={`p-3 rounded-md ${theme.bg.subtle}`}>
+                        <User size={20} />
+                      </div>
+                      <div>
+                        <p className="font-medium text-sm">{u.username}</p>
+                        <p className={`text-xs font-medium ${theme.text.tertiary}`}>
+                          {u.role}
+                        </p>
+                        <p className={`text-xs ${theme.text.muted}`}>{u.email}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-all">
+                      <button
+                        onClick={() => setEditingUser(u)}
+                        className="p-2 rounded-md hover:bg-blue-500/10 text-blue-500 transition-colors"
+                      >
+                        <Settings size={18} />
+                      </button>
+                      <button
+                        onClick={() => handleAdminDeleteUser(u.id)}
+                        className="p-2 rounded-md hover:bg-red-500/10 text-red-500 transition-colors"
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           )}
         </div>
       </main>
 
+      {/* CheckoutModal — onConfirm = finalizeOrder (always override=true, no validation) */}
       <CheckoutModal
         isOpen={showCheckout}
         onClose={() => setShowCheckout(false)}
@@ -934,6 +988,7 @@ const availableTokens = useMemo(() => {
         backendUpiData={activeUpiData}
         onPaymentComplete={handlePaymentSuccess}
       />
+
       <ActiveOrdersDrawer
         isOpen={showActiveOrders}
         onClose={() => setShowActiveOrders(false)}
@@ -942,6 +997,7 @@ const availableTokens = useMemo(() => {
         onCallCustomer={(t) => sendToDock(t)}
         isDarkMode={isDarkMode}
       />
+
       {userRole === "admin" && (
         <AdminSettingsModal
           open={settingsOpen}
@@ -949,10 +1005,72 @@ const availableTokens = useMemo(() => {
           restaurantId={getRestaurantId()}
         />
       )}
-      {/* ✅ INSERT THE EDIT MODAL CODE HERE */}
+
       {editingUser && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
-           {/* ... modal content ... */}
+          {/* ... modal content ... */}
+        </div>
+      )}
+
+      {/* MISSING INGREDIENTS DIALOG */}
+      {showMissingDialog && (
+        <div
+          className={`fixed inset-0 z-[100] flex items-center justify-center p-4 ${theme.bg.overlay} backdrop-blur-sm`}
+          style={{ fontFamily: FONTS.sans }}
+        >
+          <div
+            className={`w-[95vw] sm:max-w-md flex flex-col p-6 ${COMMON_STYLES.modal(isDarkMode)}`}
+          >
+            <h2 className="text-xl font-bold text-red-500 mb-2">
+              Inventory Alert
+            </h2>
+            <p className={`text-sm mb-4 ${theme.text.secondary}`}>
+              Some ingredients are missing for selected items. Do you want to
+              continue?
+            </p>
+            <div
+              className={`p-3 rounded bg-red-500/10 border border-red-500/20 mb-6 max-h-40 overflow-y-auto ${theme.text.main} text-sm font-medium`}
+            >
+              {missingMessage}
+            </div>
+            <div className="flex flex-col sm:flex-row gap-3">
+              <button
+                onClick={handleRemoveProblematicProduct}
+                className={`flex-1 py-3 text-[11px] font-bold uppercase tracking-[0.05em] rounded-md ${theme.button.secondary}`}
+              >
+                Remove Product
+              </button>
+              <button
+                onClick={handleContinueAnyway}
+                className="flex-1 py-3 text-[11px] font-bold uppercase tracking-[0.05em] rounded-md bg-red-500 hover:bg-red-600 text-white transition-colors"
+              >
+                Continue Anyway
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* GENERAL ERROR DIALOG */}
+      {generalErrorDialog && (
+        <div
+          className={`fixed inset-0 z-[100] flex items-center justify-center p-4 ${theme.bg.overlay} backdrop-blur-sm`}
+          style={{ fontFamily: FONTS.sans }}
+        >
+          <div
+            className={`w-[95vw] sm:max-w-sm flex flex-col p-6 ${COMMON_STYLES.modal(isDarkMode)}`}
+          >
+            <h2 className="text-lg font-bold text-red-500 mb-2">Error</h2>
+            <p className={`text-sm mb-6 ${theme.text.main}`}>
+              {generalErrorMessage}
+            </p>
+            <button
+              onClick={() => setGeneralErrorDialog(false)}
+              className={`w-full py-3 text-[11px] font-bold uppercase tracking-[0.05em] rounded-md ${theme.button.primary}`}
+            >
+              Close
+            </button>
+          </div>
         </div>
       )}
     </div>

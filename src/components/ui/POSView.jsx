@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react";
-import { Search, Plus, Minus, ShoppingCart, ArrowRight, X } from "lucide-react";
+import { Search, Plus, Minus, ShoppingCart, ArrowRight, X, Loader } from "lucide-react";
 import { getTheme, COMMON_STYLES, FONTS } from "./theme";
 
 // Internal lightweight placeholder aligned with Level 2 Surface
@@ -30,6 +30,11 @@ export default function POSView({
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [currentTime, setCurrentTime] = useState(new Date());
   const [isPOSScreen, setIsPOSScreen] = useState(false);
+
+  // Inventory Check State
+  const [isCheckingInventory, setIsCheckingInventory] = useState(false);
+  const [showMissingDialog, setShowMissingDialog] = useState(false);
+  const [missingItems, setMissingItems] = useState([]);
 
   useEffect(() => {
     const handleResize = () => {
@@ -72,8 +77,64 @@ export default function POSView({
     return item ? item.quantity : 0;
   }, [cart]);
 
-  const handleCheckout = () => {
+  // Inventory Check Interceptor
+  const handleCheckout = async () => {
+    try {
+      setIsCheckingInventory(true);
+      
+      const payload = {
+        items: cart.map(item => ({
+          product_id: item.id,
+          quantity: item.quantity,
+          price: item.price
+        })),
+        discount: discount || 0,
+        tax_rate: taxRate || 0,
+      };
+
+      const res = await fetch('/orders/check-inventory', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        if (data.can_fulfill === false && data.missing_items && data.missing_items.length > 0) {
+          setMissingItems(data.missing_items);
+          setShowMissingDialog(true);
+          setIsCheckingInventory(false);
+          return; // Stop flow and wait for user decision
+        }
+      }
+    } catch (err) {
+      console.error("Inventory check failed, proceeding normally:", err);
+    }
+
+    // Proceed if inventory is fine or if check fails
+    setIsCheckingInventory(false);
     onCheckout();
+    setIsCartOpen(false);
+  };
+
+  const handleRemoveAffected = () => {
+    const affectedIds = missingItems.map(item => item.product_id);
+    affectedIds.forEach(id => {
+      const itemInCart = cart.find(c => c.id === id);
+      if (itemInCart) {
+        // Decrement completely based on quantity
+        for (let i = 0; i < itemInCart.quantity; i++) {
+          onRemoveFromCart(itemInCart);
+        }
+      }
+    });
+    setShowMissingDialog(false);
+  };
+
+  const handleContinueAnyway = () => {
+    setShowMissingDialog(false);
+    // Pass override flag to checkout flow/parent
+    onCheckout({ override_missing_ingredients: true });
     setIsCartOpen(false);
   };
 
@@ -116,9 +177,6 @@ export default function POSView({
         <div className="flex-1 overflow-y-auto p-3 sm:p-4 grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2 content-start no-scrollbar">
           {filteredProducts.map((p) => {
             const qty = getCartQty(p.id);
-            if (p.name === "Waffle") {
-                console.log("WAFFLE X-RAY:", p);
-            }
             return (
               <div 
                 key={p.id} 
@@ -127,7 +185,6 @@ export default function POSView({
                 {/* Image & Qty */}
                 <div className="flex flex-row sm:flex-col items-center justify-between sm:justify-start gap-2 w-full sm:w-10 md:w-12 shrink-0">
                   <div className={`w-10 h-10 md:w-12 md:h-12 shrink-0 overflow-hidden relative rounded-sm ${theme.bg.subtle}`}>
-                    {/* ✅ Check for both image_url and image */}
                     {(p.image_url || p.image) ? (
                       <img 
                         alt={p.name} 
@@ -252,12 +309,18 @@ export default function POSView({
           </div>
 
           <button
-            disabled={cart.length === 0}
+            disabled={cart.length === 0 || isCheckingInventory}
             onClick={handleCheckout}
-            className={`w-full py-3 sm:py-4 min-h-[44px] font-bold text-[10px] sm:text-[11px] md:text-xs uppercase tracking-[0.05em] flex items-center justify-center gap-2 sm:gap-3 transition-none disabled:opacity-20 ${theme.button.primary}`}
+            className={`w-full py-3 sm:py-4 min-h-[44px] font-bold text-[10px] sm:text-[11px] md:text-xs uppercase tracking-[0.05em] flex items-center justify-center gap-2 sm:gap-3 transition-none disabled:opacity-50 ${theme.button.primary}`}
           >
-            <span>Confirm Order</span>
-            <ArrowRight size={14} />
+            {isCheckingInventory ? (
+              <Loader className="animate-spin" size={16} />
+            ) : (
+              <>
+                <span>Confirm Order</span>
+                <ArrowRight size={14} />
+              </>
+            )}
           </button>
         </div>
       </aside>
@@ -275,6 +338,51 @@ export default function POSView({
           </div>
         </div>
       )}
+
+      {/* MISSING INGREDIENTS DIALOG */}
+      {showMissingDialog && (
+        <div className={`fixed inset-0 z-[60] flex items-center justify-center p-4 ${theme.bg.overlay} backdrop-blur-sm`} style={{ fontFamily: FONTS.sans }}>
+          <div className={`w-[95vw] sm:w-full sm:max-w-md flex flex-col p-4 sm:p-6 md:p-6 ${COMMON_STYLES.modal(isDarkMode)}`}>
+            <div className="flex justify-between items-start mb-2">
+              <h2 className="text-lg sm:text-xl font-bold tracking-tight text-red-500">Inventory Alert</h2>
+              <button 
+                onClick={() => setShowMissingDialog(false)} 
+                className={`p-1.5 rounded-md transition-none ${theme.button.ghost}`}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            
+            <p className={`text-xs sm:text-sm mb-4 ${theme.text.secondary}`}>
+              Some ingredients are missing for selected items. Do you want to continue?
+            </p>
+            
+            <div className={`mb-6 p-3 rounded bg-red-500/10 border border-red-500/20 max-h-40 overflow-y-auto ${COMMON_STYLES.scrollbar(isDarkMode)}`}>
+              <ul className={`list-disc pl-4 text-xs sm:text-sm font-bold ${theme.text.main}`}>
+                {[...new Set(missingItems.map(i => i.product_name))].map((name, idx) => (
+                  <li key={idx}>{name}</li>
+                ))}
+              </ul>
+            </div>
+            
+            <div className="flex flex-col sm:flex-row gap-3">
+              <button 
+                onClick={handleRemoveAffected}
+                className={`flex-1 py-3 text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.05em] rounded-md transition-colors ${theme.button.secondary}`}
+              >
+                Remove Affected
+              </button>
+              <button 
+                onClick={handleContinueAnyway}
+                className={`flex-1 py-3 text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.05em] rounded-md transition-colors bg-red-500 hover:bg-red-600 text-white`}
+              >
+                Continue Anyway
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }
