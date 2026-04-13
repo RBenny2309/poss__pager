@@ -33,12 +33,12 @@ export const getTheme = (isDarkMode) => ({
   text: {
   main: isDarkMode ? 'text-[#F8FAFC]' : 'text-[#0f172a]',
   secondary: isDarkMode ? 'text-[#94A3B8]' : 'text-[#475569]',
-  muted: isDarkMode ? 'text-[#64748B]' : 'text-[#64748B]',
+  muted: isDarkMode ? 'text-[#64748B]' : 'text-[#6b7280]',
   error: isDarkMode ? 'text-[#FF4D4F]' : 'text-red-600',
   warning: isDarkMode ? 'text-[#FF3B3B]' : 'text-orange-600',
 
   // ✅ FIXED
-  primary: 'text-white',
+  primary: isDarkMode ? 'text-white' : 'text-[#0f172a]',
 
   inverse: isDarkMode ? 'text-[#0A0F1C]' : 'text-white',
 },

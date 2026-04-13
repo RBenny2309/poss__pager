@@ -17,6 +17,8 @@ import {
 import { getTheme, COMMON_STYLES, FONTS } from "./theme";
 import POSView from "./POSView";
 import CheckoutModal from "./CheckoutModal";
+// connectPrinter is removed because we now share the UART connection
+import { printReceipt } from "./printerService";
 import StaffManager from "./StaffManager";
 import SalesReport from "./SalesReport";
 import AdminSettingsModal from "./AdminSettingsModal";
@@ -88,7 +90,9 @@ export default function RestaurantVendorUI({
     ["admin", "manager"].includes(userRole) ? "dashboard" : "pos"
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [dockConnected, setDockConnected] = useState(false);
+  
+  // Renamed to represent shared hardware connection
+  const [hardwareConnected, setHardwareConnected] = useState(false);
   const portRef = useRef(null);
 
   const [isAddingItem, setIsAddingItem] = useState(false);
@@ -349,31 +353,34 @@ export default function RestaurantVendorUI({
     }
   };
 
-  // --- DOCK LOGIC ---
-  const connectDock = async () => {
+  // --- HARDWARE (DOCK & PRINTER) LOGIC ---
+  const connectHardware = async () => {
     try {
       if ("serial" in navigator) {
         const port = await navigator.serial.requestPort();
-        await port.open({ baudRate: 9600 });
+        await port.open({ baudRate: 9600 }); // Assuming printer and dock share the same baud rate
         portRef.current = port;
-        setDockConnected(true);
-        alert("✅ Dock Connected Successfully!");
+        setHardwareConnected(true);
+        alert("✅ Hardware (Dock & Printer) Connected Successfully!");
       } else {
         alert("⚠️ Web Serial API not supported in this browser.");
       }
     } catch (err) {
-      console.error("Dock Connection Failed:", err);
-      setDockConnected(false);
+      console.error("Hardware Connection Failed:", err);
+      setHardwareConnected(false);
     }
   };
 
   const sendToDock = async (tokenNum) => {
-    if (!dockConnected || !portRef.current || !portRef.current.writable) {
-      alert("Dock not connected or not writable! Please connect dock.");
+    if (!hardwareConnected || !portRef.current || !portRef.current.writable) {
+      alert("Hardware not connected or not writable! Please connect hardware.");
       return;
     }
-    const writer = portRef.current.writable.getWriter();
+    
+    // IMPORTANT: Make sure no other process (like the printer) is currently holding a lock on the writer.
+    let writer;
     try {
+      writer = portRef.current.writable.getWriter();
       console.log(`Sending Token ${tokenNum} to Dock...`);
       const data = new TextEncoder().encode(`${tokenNum}\n`);
       await writer.write(data);
@@ -381,7 +388,9 @@ export default function RestaurantVendorUI({
       console.error("Error writing to serial port:", error);
       alert("Failed to send to dock");
     } finally {
-      writer.releaseLock();
+      if (writer) {
+        writer.releaseLock();
+      }
     }
   };
 
@@ -424,23 +433,16 @@ export default function RestaurantVendorUI({
       );
     });
 
-  // --- Opens CheckoutModal after validation passes ---
   const openCheckoutModal = () => {
     setActiveUpiData(null);
-    if (dockConnected && selectedToken) {
+    if (hardwareConnected && selectedToken) {
       sendToDock(selectedToken);
     } else {
-      console.warn("Signal not sent: Dock not connected or Token missing.");
+      console.warn("Signal not sent: Hardware not connected or Token missing.");
     }
     setShowCheckout(true);
   };
 
-  // ─────────────────────────────────────────────────────────────────────────────
-  // STEP 1: User clicks "Confirm Order"
-  // → Run inventory check
-  // → On success: open CheckoutModal
-  // → On missing ingredients: show dialog (do NOT open CheckoutModal)
-  // ─────────────────────────────────────────────────────────────────────────────
   const handleCheckoutClick = async () => {
     if (cart.length === 0) return;
 
@@ -451,16 +453,15 @@ export default function RestaurantVendorUI({
       if (!proceed) return;
     }
 
-    // FIX 1: Payload must perfectly match your backend OrderCreate schema
     const validationPayload = {
       total_amount: grandTotal,
-      payment_method: "cash", // Dummy value just to pass Pydantic validation
-      token: Number(selectedToken) || 1, // Dummy value
+      payment_method: "cash", 
+      token: Number(selectedToken) || 1, 
       override_missing_ingredients: false, 
       items: cart.map((i) => ({
         product_id: i.id,
         quantity: i.quantity,
-        subtotal: i.price * i.quantity, // Backend expects subtotal, not price
+        subtotal: i.price * i.quantity, 
       })),
     };
 
@@ -478,7 +479,6 @@ export default function RestaurantVendorUI({
         return;
       }
 
-      // FIX 2: Stop execution if backend throws 422, 500, etc.
       if (!res.ok) {
         console.error("Validation API error:", data);
         setGeneralErrorMessage(
@@ -504,13 +504,11 @@ export default function RestaurantVendorUI({
       console.error("Inventory check failed:", err);
       return;
     }
-  };   // ← ADD THIS LINE — closes handleCheckoutClick
-  // ─────────────
+  };
 
-  // ─────────────────────────────────────────────────────────────────────────────
+// ─────────────────────────────────────────────────────────────────────────────
   // STEP 4: finalizeOrder — called ONLY from CheckoutModal via onConfirm
-  // ALWAYS sends override_missing_ingredients: true
-  // NO validation here — validation already happened in handleCheckoutClick
+  // Triggered on Payment Confirmation (Cash, Card, UPI)
   // ─────────────────────────────────────────────────────────────────────────────
   const finalizeOrder = async (payData) => {
     if (payData?.paymentMethod === "upi" && !activeUpiData) {
@@ -527,8 +525,18 @@ export default function RestaurantVendorUI({
     const method =
       typeof payData === "object" ? payData.paymentMethod : payData;
     const tokenToSave = Number(selectedToken);
-    const localItems = cart.map((i) => ({ name: i.name, quantity: i.quantity }));
+    
+    // Save current cart data to pass to printer before clearing it
+    const localItems = cart.map((i) => ({ 
+        id: i.id, 
+        name: i.name, 
+        quantity: i.quantity,
+        price: i.price 
+    }));
+    
     const snapshotTotal = grandTotal; 
+    const snapshotTax = taxAmount;
+    const snapshotDiscount = discount;
 
     const payload = {
       total_amount: snapshotTotal,
@@ -567,10 +575,20 @@ export default function RestaurantVendorUI({
           startedAt: new Date().toISOString(),
           total: snapshotTotal,
           status: "active",
+          paymentMethod: method
         };
 
         setOrders((p) => [newO, ...p]);
         await refreshProducts();
+
+        // 🖨️ 🎯 PRINT IMMEDITATELY ON PAYMENT CONFIRMATION
+        if (hardwareConnected && portRef.current) {
+          // Fire and forget so UI doesn't freeze
+          printReceipt(newO, localItems, snapshotDiscount, snapshotTax, settings, portRef.current)
+            .catch(err => console.error("Auto-print error:", err));
+        }
+
+        // Reset UI
         setCart([]);
         setDiscount(0);
         setShowCheckout(false);
@@ -582,16 +600,11 @@ export default function RestaurantVendorUI({
     }
   };
 
-  // ─────────────────────────────────────────────────────────────────────────────
-  // handlePaymentSuccess — called by CheckoutModal after UPI confirmed
-  // Does NOT call finalizeOrder again — delegates directly
-  // ─────────────────────────────────────────────────────────────────────────────
   const handlePaymentSuccess = async (method) => {
     await finalizeOrder({ paymentMethod: method, confirmed: true });
     setTimeout(fetchActiveOrders, 500);
   };
 
-  // --- Missing Ingredients Dialog handlers ---
   const handleRemoveProblematicProduct = () => {
     const lowerError = missingMessage.toLowerCase();
     const problematicItems = cart.filter((item) =>
@@ -610,20 +623,30 @@ export default function RestaurantVendorUI({
     openCheckoutModal();
   };
 
+// ─────────────────────────────────────────────────────────────────────────────
+  // handleMarkReady — Called from the Kitchen View
+  // Removed print call from here since it now happens at checkout
+  // ─────────────────────────────────────────────────────────────────────────────
   const handleMarkReady = async (id) => {
     if (!confirm("Complete Order?")) return;
+  
     try {
       const res = await apiRequest(`${API_URL}/orders/${id}/complete`, {
         method: "PUT",
       });
+  
       const data = await res.json();
+  
       if (!res.ok) throw new Error(data.detail || "Failed to complete order");
+  
+      // Update UI state - remove from active orders
       setOrders((p) => p.filter((o) => String(o.id) !== String(id)));
+      
     } catch (e) {
       console.error("Complete order error:", e);
       alert(e.message);
     }
-  };
+  }; 
 
   return (
     <div
@@ -724,24 +747,27 @@ export default function RestaurantVendorUI({
         </div>
         <div className="flex items-center gap-3">
           {userRole !== "admin" && (
-            <button
-              onClick={connectDock}
-              className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-sm font-medium transition-all ${
-                dockConnected
-                  ? `${theme.bg.active} ${theme.border.default} ${theme.text.main}`
-                  : `${theme.border.default} ${theme.button.ghost}`
-              }`}
-            >
-              <Wifi size={16} className={dockConnected ? "animate-pulse" : ""} />
-              <span className="hidden sm:inline">
-                {dockConnected ? "Dock" : "Connect"}
-              </span>
-            </button>
+            <div className="flex items-center gap-2">
+              {/* Unified Hardware Button */}
+              <button
+                onClick={connectHardware}
+                className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-sm font-medium transition-all ${
+                  hardwareConnected
+                    ? `${theme.bg.active} ${theme.border.default} ${theme.text.main}`
+                    : `${theme.border.default} ${theme.button.ghost}`
+                }`}
+              >
+                <Wifi size={16} className={hardwareConnected ? "animate-pulse" : ""} />
+                <span className="hidden sm:inline">
+                  {hardwareConnected ? "Hardware Ready" : "Connect Hardware"}
+                </span>
+              </button>
+            </div>
           )}
           <button
             onClick={onToggleTheme}
             className={`p-2 rounded-lg ${theme.button.ghost}`}
-          >
+          >  
             {isDarkMode ? <Sun size={18} /> : <Moon size={18} />}
           </button>
           {userRole === "admin" && (
@@ -972,7 +998,6 @@ export default function RestaurantVendorUI({
         </div>
       </main>
 
-      {/* CheckoutModal — onConfirm = finalizeOrder (always override=true, no validation) */}
       <CheckoutModal
         isOpen={showCheckout}
         onClose={() => setShowCheckout(false)}
